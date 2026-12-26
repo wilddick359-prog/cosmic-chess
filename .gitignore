@@ -2,6 +2,7 @@
 pa_token.txt
 pa_username.txt
 hf_token.txt
+gh_token.txt
 *.token
 
 # ══ Логи и рантайм ══
