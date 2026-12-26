@@ -1,0 +1,32 @@
+# ══ СЕКРЕТЫ — НИКОГДА не коммитить ══
+pa_token.txt
+pa_username.txt
+hf_token.txt
+*.token
+
+# ══ Логи и рантайм ══
+*.log
+server.log
+net_server.log
+server_stdout.log
+tunnel*.log
+msi_dl.log
+__pycache__/
+*.pyc
+
+# ══ Артефакты сборки и стейджинга ══
+pa_upload.zip
+_deploy_stage/
+_pa_stage/
+
+# ══ Мусор и бэкапы ══
+*.tmp
+*.bak
+nul
+Thumbs.db
+desktop.ini
+
+# ══ Бинарники и установщики ══
+*.exe
+*.msi
+*.zip
