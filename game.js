@@ -1619,12 +1619,63 @@ class CosmicChess {
   // Отрисовка
   // ----------------------------------------------------------
   renderAll() {
+    this._karmaCounts = this.karmaCounts();
     this.renderGodGames();
     this.renderPhantom();
     this.renderMortal();
     this.renderDuelRoster();
     this.renderStatus();
     this.renderLog();
+  }
+
+  // ----------------------------------------------------------
+  // ПОДСВЕТКА ЦЕПОЧКИ КАРМЫ
+  // Цепочка Бога: сам Бог + его наместник (король кластера) + 5 фигур
+  // свиты + 4 фигуры Кармы на Фантомной доске. Все несут godId.
+  // Цвет — по числу ЖИВЫХ фигур Кармы этого Бога:
+  //   4 → жёлтый, 3 → синий, 2 → белый, 1 → красный, 0 → подсветки нет.
+  // ----------------------------------------------------------
+
+  // godId → число живых фигур Кармы (0..4). Считается ОДИН раз за кадр
+  // по 6 Фантомным доскам: обход на каждую клетку доски 72x72 был бы
+  // слишком дорогим (5184 клетки × 384 фигуры). Все 48 Богов заранее
+  // нулевые — тогда отсутствие Кармы это явный 0, а не «ключа нет».
+  karmaCounts() {
+    const map = {};
+    if (typeof GOD_LIST !== 'undefined') for (const g of GOD_LIST) map[g.id] = 0;
+    if (!this.phantomGames) return map;
+    for (const pg of this.phantomGames) {
+      if (!pg) continue;
+      const e = pg.engine;
+      for (let r = 0; r < e.size; r++)
+        for (let c = 0; c < e.size; c++) {
+          const p = e.getPiece(r, c);
+          if (p && p.godId) map[p.godId] = (map[p.godId] || 0) + 1;
+        }
+    }
+    return map;
+  }
+
+  // CSS-класс подсветки по числу живых Карм (null — подсветки нет)
+  karmaClassFor(count) {
+    if (count >= 4) return 'karma-yellow';
+    if (count === 3) return 'karma-blue';
+    if (count === 2) return 'karma-white';
+    if (count === 1) return 'karma-red';
+    return null;
+  }
+
+  // Класс подсветки для КОНКРЕТНОЙ фигуры (null — без подсветки).
+  // Правило видимости: цепочку видят те, кто к ней привязан — Бог,
+  // Карма и 6 фигур смертного кластера. В одиночной игре весь космос
+  // ведёт один игрок, значит видны все цепочки. В дуэли же доски
+  // Фантомных Миров и Смертных не синхронизируются (передаётся только
+  // уровень Богов), поэтому числа Карм гостю неизвестны — там подсветка
+  // не рисуется, чтобы не показывать выдуманные цифры.
+  karmaClassForPiece(piece) {
+    if (!piece || !piece.godId || this.netMode) return null;
+    const kc = this._karmaCounts || (this._karmaCounts = this.karmaCounts());
+    return this.karmaClassFor(kc[piece.godId] || 0);
   }
 
   // Доски, которые сейчас показываем: дуэль или одиночные игры
@@ -1638,6 +1689,10 @@ class CosmicChess {
     const games = this.activeGames();
     if (!games) { container.innerHTML = ''; this._boardEls = null; return; }
     if (this.netMode) this.validateDuelSelection();
+    // Числа Карм пересчитываются на каждый кадр: доски перерисовываются
+    // и по одиночке (после хода), иначе подсветка «застыла» бы на старых
+    // цифрах.
+    this._karmaCounts = this.karmaCounts();
 
     // Доски создаются один раз на набор игр; дальше — точечное обновление
     // клеток (DOM-узлы стабильны: клики и выделение не теряются)
@@ -1698,6 +1753,9 @@ class CosmicChess {
           if (this.selected && this.selected.game === gi && this.selected.row === r && this.selected.col === c) cls += ' selected';
           const lm = this.legalMoves.find(m => m.row === r && m.col === c);
           if (lm) cls += piece ? ' legal-capture' : ' legal-move';
+          // Подсветка цепочки Кармы: цвет — по числу живых фигур Кармы
+          const kcls = this.karmaClassForPiece(piece);
+          if (kcls) cls += ' ' + kcls;
           cell.className = 'cell ' + cls;
           cell.textContent = text;
           cell.style.color = color;
@@ -1750,6 +1808,7 @@ class CosmicChess {
 
     const games = this.phantomGames;
     if (!games || !games.length) { container.innerHTML = ''; this._phantomEls = null; return; }
+    this._karmaCounts = this.karmaCounts();
 
     // Доски создаются один раз
     if (!this._phantomEls || this._phantomEls.length !== games.length) {
@@ -1808,6 +1867,9 @@ class CosmicChess {
           if (this.phantomSelected && this.phantomSelected.game === gi && this.phantomSelected.row === r && this.phantomSelected.col === c) cls += ' selected';
           const lm = this.phantomLegalMoves.find(m => m.row === r && m.col === c);
           if (lm) cls += piece ? ' legal-capture' : ' legal-move';
+          // Подсветка цепочки Кармы: цвет — по числу живых фигур Кармы
+          const kcls = this.karmaClassForPiece(piece);
+          if (kcls) cls += ' ' + kcls;
           cell.className = 'cell ' + cls;
           cell.textContent = text;
           cell.style.color = color;
@@ -2129,6 +2191,7 @@ class CosmicChess {
     if (section) section.classList.remove('hidden');
     const mg = this.mortalGame;
     if (!mg) { container.innerHTML = ''; this._mortalEls = null; return; }
+    this._karmaCounts = this.karmaCounts();
     const size = mg.engine.size;
 
     // Каркас доски строится один раз на игру
@@ -2174,6 +2237,9 @@ class CosmicChess {
         if (this.mortalSelected && this.mortalSelected.row === r && this.mortalSelected.col === c) cls += ' selected';
         const lm = lmList.find(m => m.row === r && m.col === c);
         if (lm) cls += piece ? ' legal-capture' : ' legal-move';
+        // Подсветка цепочки Кармы: цвет — по числу живых фигур Кармы
+        const kcls = this.karmaClassForPiece(piece);
+        if (kcls) cls += ' ' + kcls;
         cell.className = 'cell ' + cls;
         cell.textContent = text;
         cell.style.color = color;
