@@ -499,6 +499,21 @@ h1 {
 
 #rules-screen.hidden { display: none; }
 
+/* ---- Оверлей выбора лагеря для игры с ботами ---- */
+#bot-choose {
+  position: fixed; inset: 0; z-index: 600;
+  background: rgba(3, 3, 18, 0.88);
+  display: flex; align-items: center; justify-content: center;
+}
+#bot-choose.hidden { display: none; }
+#bot-choose-panel {
+  background: #10103a; border: 1px solid #5555cc; border-radius: 10px;
+  padding: 26px 30px; max-width: 480px; text-align: center;
+  box-shadow: 0 0 40px rgba(80, 80, 255, 0.35);
+}
+#bot-choose-panel h2 { margin: 0 0 10px; color: #ffd700; }
+.bot-start { padding: 4px 12px; font-size: 0.75em; }
+
 #rules-panel {
   text-align: center;
   padding: 34px;
@@ -933,6 +948,55 @@ h1 {
 }
 
 #duel-roster.hidden { display: none; }
+
+/* Панель «Пасс / Я хочу ходить» */
+#pass-panel {
+  max-width: 900px;
+  margin: 8px auto;
+  padding: 8px 12px;
+  background: rgba(20, 20, 60, 0.85);
+  border: 1px solid #4444aa;
+  border-radius: 8px;
+  font-size: 0.9em;
+}
+
+#pass-panel.hidden { display: none; }
+
+.pass-title {
+  color: #ffd700;
+  font-weight: bold;
+  font-size: 0.95em;
+  margin-bottom: 4px;
+  text-align: center;
+  letter-spacing: 1px;
+}
+
+.pass-row {
+  padding: 3px 0;
+  border-top: 1px solid rgba(80, 80, 160, 0.35);
+  color: #ccccff;
+}
+
+.pass-row.pass-voting { color: #ffd700; }
+.pass-row.pass-reroll { color: #ff9f43; }
+.pass-row.pass-chosen { color: #00ff88; }
+
+.pass-btn {
+  cursor: pointer;
+  border: 1px solid #6666cc;
+  background: #1a1a4e;
+  color: #e0e0ff;
+  border-radius: 6px;
+  padding: 2px 10px;
+  margin: 0 4px;
+  font-size: 0.95em;
+}
+
+.pass-btn:hover { background: #2a2a6e; }
+.pass-btn.pass-want { border-color: #00ff88; color: #00ff88; }
+.pass-btn.pass-pass { border-color: #ff6b6b; color: #ff9f9f; }
+
+.pass-mine { color: #88aaff; }
 
 #mega-mate-banner {
   position: fixed;

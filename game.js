@@ -1594,12 +1594,17 @@ class CosmicChess {
     this.phantomLegalMoves = [];   // допустимые ходы выбранной фигуры
     this.logs = [];
     this.netMode = null;     // null | 'sim' | 'player'
+    this.botMode = false;    // одиночная игра с ботами: боты ведут лагерь-противника
+    this.botCamp = null;     // 'w' | 'b' — лагерь игрока в botMode
+    this._botTimer = null;
+    this._botFocus = null;   // уровень, с которого запустили игру с ботами
     this.net = new NetClient(this);
 
     createStars();
     this.setupGodGames();
     this.setupPhantomGames();
     this.setupMortalGames();
+    this.initPassSystem();
     this.bindUI();
     this.verifyGodViceroyBinding();
     this.renderAll();
@@ -1804,7 +1809,14 @@ class CosmicChess {
       if (this.net && (this.net.mortalDuel || this.net.phantomDuel)) this.net.exitMortalDuel();
     });
     document.getElementById('menu-classic').addEventListener('click', () => this.startFromMenu());
-    document.getElementById('menu-network').addEventListener('click', () => this.net.openLobby());
+    document.getElementById('menu-bots').addEventListener('click', () => this.openBotChooser('mortal'));
+    document.querySelectorAll('.bot-start').forEach(btn => {
+      btn.addEventListener('click', () => this.openBotChooser(btn.getAttribute('data-level') || 'mortal'));
+    });
+    document.getElementById('bot-camp-w').addEventListener('click', () => this.startBotGame('w'));
+    document.getElementById('bot-camp-b').addEventListener('click', () => this.startBotGame('b'));
+    document.getElementById('bot-choose-cancel').addEventListener('click', () => this.closeBotChooser());
+    document.getElementById('menu-network').addEventListener('click', () => { this.stopBotMode(); this.net.openLobby(); });
     document.getElementById('menu-rules').addEventListener('click', () => this.openRules());
     document.getElementById('rules-back').addEventListener('click', () => this.closeRules());
     document.getElementById('net-create').addEventListener('click', () => this.net.createLobby());
@@ -1845,6 +1857,8 @@ class CosmicChess {
     document.getElementById('net-lobby').classList.add('hidden');
     document.getElementById('duel-roster').classList.add('hidden');
     if (this.net) this.net.stop();
+    this.stopBotMode();
+    this.closeBotChooser();
     this.netMode = null;
     this.duelGames = null;
     this.duelOver = null;
@@ -1858,6 +1872,133 @@ class CosmicChess {
   }
 
   // ----------------------------------------------------------
+  // ИГРА С БОТАМИ: боты ведут лагерь-противника на ВСЕХ трёх уровнях
+  // (Боги + Карма + Смертные), игрок ходит своим лагерем везде.
+  // Запуск доступен с любого уровня — кнопка «Играть с ботами» на
+  // каждой секции и в главном меню; уровень запуска определяет, куда
+  // прокрутить камеру. Ходы ботов — по таймеру (по одному на тик).
+  // ----------------------------------------------------------
+  openBotChooser(focus) {
+    this._botFocus = focus || 'mortal';
+    const el = document.getElementById('bot-choose');
+    if (el) el.classList.remove('hidden');
+  }
+
+  closeBotChooser() {
+    const el = document.getElementById('bot-choose');
+    if (el) el.classList.add('hidden');
+  }
+
+  startBotGame(camp) {
+    this.closeBotChooser();
+    this.stopBotMode();
+    this.botMode = true;
+    this.botCamp = camp;
+    this.netMode = null;
+    if (this.net) this.net.stop();
+    document.getElementById('main-menu').classList.add('hidden');
+    document.getElementById('rules-screen').classList.add('hidden');
+    document.getElementById('net-lobby').classList.add('hidden');
+    document.getElementById('game-container').classList.remove('hidden');
+    this.logs = [];
+    this.passResetAll();
+    this.setupGodGames();
+    this.setupPhantomGames();
+    this.setupMortalGames();
+    this.applyStartRolls();
+    this.addLog('🤖 Игра с ботами: вы за ' + (camp === 'w' ? 'Белых' : 'Чёрных') +
+      '. Боты ведут лагерь-противника на всех трёх уровнях — Боги, Карма и Смертные.', 'log-rank');
+    this.verifyGodViceroyBinding();
+    this.renderAll();
+    this._botTimer = setInterval(() => this.botTick(), 500);
+    // Камера — к уровню, с которого запустили игру
+    const secId = this._botFocus === 'god' ? 'god-games-level'
+      : this._botFocus === 'phantom' ? 'phantom-level' : 'mortal-level';
+    const sec = document.getElementById(secId);
+    if (sec && sec.scrollIntoView) sec.scrollIntoView({ block: 'start' });
+  }
+
+  stopBotMode() {
+    if (this._botTimer) { clearInterval(this._botTimer); this._botTimer = null; }
+    this.botMode = false;
+    this.botCamp = null;
+  }
+
+  // Сторона бота — всегда противоположна лагерю игрока
+  botSide() {
+    return this.botCamp === 'w' ? 'b' : 'w';
+  }
+
+  // Тик ботов: один ход бота за тик (Смертные → Карма → Боги), чтобы
+  // партия шла спокойно и доски не «перегоняли» друг друга.
+  botTick() {
+    if (!this.botMode || !this.botCamp) return;
+    const B = this.botSide();
+    let moved = false;
+    const mg = this.mortalGame;
+    if (mg && mg.status === 'playing' && mg.engine.turn === B) moved = this.botMortalMove(mg);
+    if (!moved) {
+      for (const pg of this.phantomGames) {
+        if (pg && pg.status === 'playing' && pg.engine.turn === B) { moved = this.botPhantomMove(pg); if (moved) break; }
+      }
+    }
+    if (!moved) {
+      for (const gg of this.godGames) {
+        if (gg && gg.status === 'playing' && gg.engine.turn === B) { moved = this.botGodMove(gg); if (moved) break; }
+      }
+    }
+    if (moved) this.renderAll();
+  }
+
+  // Ход бота на Уровне Смертных (+ цепочка: каждые 36 ходов → Карма)
+  botMortalMove(mg) {
+    const e = mg.engine;
+    const mv = new ChessAI(e).getBestMove(this.botSide());
+    if (!mv) return false;
+    mg.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
+    if (mg.status === 'playing' && mg.moveCount > 0 && mg.moveCount % 36 === 0) this.triggerPhantomPhase();
+    return true;
+  }
+
+  // Ход бота на Фантомном мире (+ цепочка: каждые 8 ходов → Боги)
+  botPhantomMove(pg) {
+    const e = pg.engine;
+    const mv = new ChessAI(e).getBestMove(this.botSide());
+    if (!mv) return false;
+    const res = pg.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
+    if (!res) return false;
+    if (res.karmaDestroyed) this.onKarmaDestroyed(res.karmaDestroyed, pg.gameNum);
+    if (pg.status === 'finished') {
+      const winName = pg.winner === 'w' ? 'белые' : 'чёрные';
+      this.addLog('[Фантомный мир ' + pg.gameNum + '] партия завершена! Победа: ' + winName, 'log-rank');
+    }
+    if (pg.status === 'playing' && pg.moveCount % 8 === 0) this.godAutoMove(pg.gameNum);
+    return true;
+  }
+
+  // Ход бота на Уровне Богов (захват Бога сносит его Карму)
+  botGodMove(gg) {
+    const e = gg.engine;
+    const mv = new ChessAI(e).getBestMove(this.botSide());
+    if (!mv) return false;
+    const res = e.executeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
+    gg.moveCount++;
+    if (res.captured) {
+      this.addLog('[' + gg.name + '] бот срубил: ' + PIECES[res.captured.type].name + '!', 'log-capture');
+      if (res.captured.godId) {
+        const gameNum = parseInt(gg.name.replace(/\D/g, ''));
+        this.onGodCapturedAtGodLevel(res.captured.godId, gameNum);
+      }
+    }
+    gg.checkWinner();
+    if (gg.status === 'finished') {
+      const winName = gg.winner === 'w' ? 'белые' : 'чёрные';
+      this.addLog('[' + gg.name + '] партия завершена! Победа: ' + winName, 'log-rank');
+    }
+    return true;
+  }
+
+  // ----------------------------------------------------------
   // Отрисовка
   // ----------------------------------------------------------
   renderAll() {
@@ -1867,6 +2008,7 @@ class CosmicChess {
     this.renderMortal();
     this.renderDuelRoster();
     this.renderStatus();
+    this.renderPassPanel();
     this.renderLog();
   }
 
@@ -2032,7 +2174,8 @@ class CosmicChess {
           (mineTurn ? ' (ваш лагерь)' : ' (соперник)') + ' · Чёрные ' + b + ' — Белые ' + w;
         el.status.style.color = mineTurn ? '#00ff88' : '';
       } else {
-        el.status.textContent = 'Ход ' + gg.moveCount + ' · Чёрные ' + b + ' — Белые ' + w + ' · ИИ выключен';
+        el.status.textContent = 'Ход ' + gg.moveCount + ' · Чёрные ' + b + ' — Белые ' + w +
+          ' · ходят ' + (e.turn === 'w' ? 'белые' : 'чёрные');
         el.status.style.color = '';
       }
     });
@@ -2184,8 +2327,10 @@ class CosmicChess {
           return;
         }
       }
-      // Ходить можно только своей фигурой (ctl) и только в очередь её лагеря
+      // Ходить можно только своей фигурой (ctl) и только в очередь её лагеря.
+      // Тур «Пасс/Хочу ходить»: клик разрешён только победителю ролла.
       if (dp && (dp.ctl || dp.owner) === myOwner && de.turn === dp.color) {
+        if (!this.passAllowsClick('phantom', gi, myOwner)) { this.phantomSelected = null; this.phantomLegalMoves = []; this.renderPhantom(); return; }
         this.phantomSelected = { game: gi, row, col };
         this.phantomLegalMoves = dpg.getLegalMoves(row, col);
         this.renderPhantom();
@@ -2202,6 +2347,11 @@ class CosmicChess {
       this.renderPhantom(); return;
     }
     const e = pg.engine;
+    // Игра с ботами: игрок ходит своим лагерем и только в свою очередь
+    if (this.botMode && e.turn !== this.botCamp) {
+      this.phantomSelected = null; this.phantomLegalMoves = [];
+      this.renderPhantom(); return;
+    }
     const piece = e.getPiece(row, col);
 
     // Есть выбранная фигура — пробуем сделать ход
@@ -2290,36 +2440,7 @@ class CosmicChess {
     }
 
     // 2. Убираем наместника (короля) с доски Уровня Смертных + понижаем свиту
-    const mg = this.netMode ? this.duelMortalGame : this.mortalGame;
-    if (mg && mg.status === 'playing') {
-      const binding = buildGodViceroyBinding();
-      const vicOwner = binding.godToVic[godId];
-      if (vicOwner) {
-        const e = mg.engine;
-        let vicFound = false;
-        for (let r = 0; r < e.size && !vicFound; r++)
-          for (let c = 0; c < e.size && !vicFound; c++) {
-            const p = e.getPiece(r, c);
-            if (p && p.type === 'K' && p.owner === vicOwner) {
-              e.setPiece(r, c, null);
-              vicFound = true;
-              this.addLog('[Смертные] наместник ' + vicLabel(vicOwner) + ' пал (Бог «' + godLabel(godId) + '» повержен)!', 'log-capture');
-            }
-          }
-        if (vicFound) {
-          const demoted = mg.demoteCluster(vicOwner);
-          if (demoted && demoted.length) {
-            const names = demoted.map(d => PIECES[d.from].name + '→' + PIECES[d.to].name).join(', ');
-            this.addLog('[Смертные] свита наместника ' + vicLabel(vicOwner) + ' понижена: ' + names, 'log-rank');
-          }
-          mg.checkMortalWinner();
-          if (mg.status === 'finished') {
-            const winName = mg.winner === 'w' ? 'белые' : 'чёрные';
-            this.addLog('[Смертные] партия завершена! Победа: ' + winName, 'log-rank');
-          }
-        }
-      }
-    }
+    this.fallViceroy(godId);
 
     // 3. Убираем карму Бога с доски соответствующего Фантомного мира
     // (если Бог пал на Уровне Богов — его карта тоже исчезает)
@@ -2327,10 +2448,51 @@ class CosmicChess {
   }
 
   // ----------------------------------------------------------
-  // Бог пал на Уровне Богов → убрать его карму с Фантомного мира.
+  // Бог пал → его наместник (король) убирается с доски Уровня
+  // Смертных, а его свита (5 фигур) понижается на одну ступень.
+  // Вызывается при Падении Бога: и когда сносят карму, и когда
+  // Бога срубили напрямую на Уровне Богов.
+  // ----------------------------------------------------------
+  fallViceroy(godId) {
+    const mg = this.netMode ? this.duelMortalGame : this.mortalGame;
+    if (!mg || mg.status !== 'playing') return;
+    const binding = buildGodViceroyBinding();
+    const vicOwner = binding.godToVic[godId];
+    if (!vicOwner) return;
+    const e = mg.engine;
+    let vicFound = false;
+    for (let r = 0; r < e.size && !vicFound; r++)
+      for (let c = 0; c < e.size && !vicFound; c++) {
+        const p = e.getPiece(r, c);
+        if (p && p.type === 'K' && p.owner === vicOwner) {
+          e.setPiece(r, c, null);
+          vicFound = true;
+          this.addLog('[Смертные] наместник ' + vicLabel(vicOwner) + ' пал (Бог «' + godLabel(godId) + '» повержен)!', 'log-capture');
+        }
+      }
+    if (vicFound) {
+      const demoted = mg.demoteCluster(vicOwner);
+      if (demoted && demoted.length) {
+        const names = demoted.map(d => PIECES[d.from].name + '→' + PIECES[d.to].name).join(', ');
+        this.addLog('[Смертные] свита наместника ' + vicLabel(vicOwner) + ' понижена: ' + names, 'log-rank');
+      }
+      mg.checkMortalWinner();
+      if (mg.status === 'finished') {
+        const winName = mg.winner === 'w' ? 'белые' : 'чёрные';
+        this.addLog('[Смертные] партия завершена! Победа: ' + winName, 'log-rank');
+      }
+    }
+  }
+
+  // ----------------------------------------------------------
+  // Бог пал на Уровне Богов → его наместник падает на Уровне
+  // Смертных (король убирается, свита понижается), а его карта
+  // убирается с Фантомного мира.
   // Вызывается при захвате фигуры Бога на доске Уровня Богов.
   // ----------------------------------------------------------
   onGodCapturedAtGodLevel(godId, gameNum) {
+    // Наместник падает всегда, независимо от состояния Фантомного мира
+    this.fallViceroy(godId);
     const games = this.netMode ? this.duelPhantomGames : this.phantomGames;
     const pg = games && games[gameNum - 1];
     if (!pg || pg.status !== 'playing') return;
@@ -2354,7 +2516,7 @@ class CosmicChess {
   // и ходит без ролла.
   // ----------------------------------------------------------
   rollDice() {
-    return 1 + Math.floor(Math.random() * 6);
+    return rollDice(); // глобальный бросок кости 1..6 (engine.js)
   }
 
   // Клетка в шахматной нотации: row 0 = ранг 8, col 0 = файл 'a'
@@ -2424,6 +2586,13 @@ class CosmicChess {
     }
     const roll = this.rollBetween(sides);
     const chosen = roll.chosen;
+    // Игра с ботами: если ролл дал ход лагерю игрока — ходит сам игрок
+    if (this.botMode && chosen !== this.botCamp) {
+      e.turn = chosen;
+      this.addLog('[Фантомный мир ' + pg.gameNum + '] ' + roll.text +
+        ' — ваш ход: сходите фигурой на этой доске.', 'log-match');
+      return;
+    }
     e.turn = chosen; // makeMove принимает ход только от текущей стороны очереди
     const ai = new ChessAI(e);
     const mv = ai.getBestMove(chosen);
@@ -2456,6 +2625,12 @@ class CosmicChess {
     if (!sides.length) return;
     const roll = this.rollBetween(sides);
     const chosen = roll.chosen;
+    // Игра с ботами: если ролл дал ход лагерю игрока — ходит сам игрок
+    if (this.botMode && chosen !== this.botCamp) {
+      e.turn = chosen;
+      this.addLog('[Игра ' + gameNum + '] ' + roll.text + ' — ваш ход на Уровне Богов.', 'log-match');
+      return;
+    }
     e.turn = chosen;
     const ai = new ChessAI(e);
     const mv = ai.getBestMove(chosen);
@@ -2617,8 +2792,10 @@ class CosmicChess {
           return;
         }
       }
-      // Ходить можно только своим кластером (наместник) и в очередь лагеря
+      // Ходить можно только своим кластером (наместник) и в очередь лагеря.
+      // Тур «Пасс/Хочу ходить»: клик разрешён только победителю ролла.
       if (dp && dp.owner === myOwner && de.turn === dp.color) {
+        if (!this.passAllowsClick('mortal', 0, myOwner)) { this.mortalSelected = null; this.mortalLegalMoves = []; this.renderMortal(); return; }
         this.mortalSelected = { row, col };
         this.mortalLegalMoves = de.getMovesRaw(row, col);
         this.renderMortal();
@@ -2635,6 +2812,11 @@ class CosmicChess {
       this.renderMortal(); return;
     }
     const e = mg.engine;
+    // Игра с ботами: игрок ходит своим лагерем и только в свою очередь
+    if (this.botMode && e.turn !== this.botCamp) {
+      this.mortalSelected = null; this.mortalLegalMoves = [];
+      this.renderMortal(); return;
+    }
     const piece = e.getPiece(row, col);
 
     // Есть выбранная фигура — пробуем сделать ход
@@ -2719,8 +2901,19 @@ class CosmicChess {
     // Кнопка «Вернуться в команду» — для гостя команды (Смертные/Фантомы) в дуэли
     const backTeam = document.getElementById('btn-back-team');
     if (backTeam) backTeam.classList.toggle('hidden', !(this.net && (this.net.mortalDuel || this.net.phantomDuel)));
+    if (this.botMode) {
+      const mg = this.mortalGame;
+      const ph = mg && mg.status === 'playing' ? (mg.engine.turn === this.botCamp ? 'ваш ход' : 'ходит бот') : '';
+      bar.innerHTML = '<span class="status-turn">🤖 Игра с ботами · вы за ' +
+        (this.botCamp === 'w' ? 'Белых' : 'Чёрных') + (ph ? ' · ' + ph : '') + '</span>';
+      return;
+    }
     if (!this.netMode) {
-      bar.innerHTML = '<span class="status-turn">Уровень Богов — 6 игр · ИИ выключен</span>';
+      const mg = this.mortalGame;
+      const playing = mg && mg.status === 'playing';
+      const turnName = playing ? (mg.engine.turn === 'w' ? 'белые' : 'чёрные') : '';
+      bar.innerHTML = '<span class="status-turn">Одиночная игра · ходите обеими сторонами по очереди · ' +
+        'игра начинается с Уровня Смертных' + (playing ? ' · сейчас ходят ' + turnName : '') + '</span>';
       return;
     }
     const offline = (this.netMode === 'player' && this.net && !this.net.hostOnline)
@@ -2821,6 +3014,9 @@ class CosmicChess {
     this.duelGames = this.buildDuelBoards();
     this.duelPhantomGames = this.buildDuelPhantomBoards();
     this.duelMortalGame = this.buildDuelMortalBoard();
+    // Авторолл начала: Смертные ходят первыми, стартовая сторона — бросок кости
+    this.passResetAll();
+    this.applyStartRolls();
     this.addLog('Дуэль началась! Чёрный лагерь против Белого на трёх уровнях: Боги, Фантомные Миры (Карма) и Смертные. Ходите своими фигурами по очереди лагерей.', 'log-rank');
     this.renderAll();
     if (role === 'sim') this.net.schedulePush();
@@ -2972,7 +3168,50 @@ class CosmicChess {
   }
 
   onDuelCellClick(gi, row, col) {
-    if (!this.netMode || this.duelOver) return;
+    if (this.duelOver) return;
+    // Одиночный режим (hot-seat): ходит тот лагерь, чья очередь. Клик по
+    // фигуре выбирает её, клик по подсвеченной клетке выполняет ход.
+    // Захват Бога запускает ту же цепочку, что и в дуэли: карма снимается
+    // с Фантомной доски, наместник падает, свита Смертных понижается.
+    if (!this.netMode) {
+      const sg = (this.godGames || [])[gi];
+      if (!sg || sg.status !== 'playing') { this.selected = null; this.legalMoves = []; return; }
+      const se = sg.engine;
+      // Игра с ботами: игрок ходит своим лагерем и только в свою очередь
+      if (this.botMode && se.turn !== this.botCamp) { this.selected = null; this.legalMoves = []; this.renderGodGames(); return; }
+      const sp = se.getPiece(row, col);
+      if (this.selected && this.selected.game === gi) {
+        const move = this.legalMoves.find(m => m.row === row && m.col === col);
+        if (move) {
+          const res = se.executeMove(this.selected.row, this.selected.col, row, col);
+          this.selected = null;
+          this.legalMoves = [];
+          sg.moveCount++;
+          if (res.captured) {
+            this.addLog('[Игра ' + (gi + 1) + '] срублено: ' + PIECES[res.captured.type].name + '!', 'log-capture');
+            if (res.captured.godId) this.onGodCapturedAtGodLevel(res.captured.godId, gi + 1);
+          }
+          sg.checkWinner();
+          if (sg.status === 'finished') {
+            const winName = sg.winner === 'w' ? 'белые' : 'чёрные';
+            this.addLog('[Игра ' + (gi + 1) + '] партия завершена! Победа: ' + winName, 'log-rank');
+          }
+          this.renderAll();
+          return;
+        }
+      }
+      // Ходить можно только фигурой того лагеря, чья очередь
+      if (sp && sp.color === se.turn) {
+        this.selected = { game: gi, row, col };
+        this.legalMoves = se.getMoves(row, col);
+        this.renderGodGames();
+        return;
+      }
+      this.selected = null;
+      this.legalMoves = [];
+      this.renderGodGames();
+      return;
+    }
     if (!this.duelGames) return;
     const gg = this.duelGames[gi];
     if (!gg || gg.status !== 'playing') { this.selected = null; this.legalMoves = []; return; }
@@ -2991,8 +3230,10 @@ class CosmicChess {
       }
     }
 
-    // Ходить можно только своей фигурой и только в очередь её лагеря
+    // Ходить можно только своей фигурой и только в очередь её лагеря.
+    // Тур «Пасс/Хочу ходить»: клик разрешён только победителю ролла.
     if (piece && piece.owner === myOwner && e.turn === piece.color) {
+      if (!this.passAllowsClick('god', gi, piece.owner)) { this.selected = null; this.legalMoves = []; this.renderGodGames(); return; }
       this.selected = { game: gi, row, col };
       this.legalMoves = e.getMoves(row, col);
       this.renderGodGames();
@@ -3010,8 +3251,20 @@ class CosmicChess {
   // король-наместник ведёт кластер V). Старые намерения без level = 'god'.
   applyDuelIntent(side, slot, intent) {
     if (this.netMode !== 'sim' || this.duelOver || !this.duelGames) return false;
-    if (!intent || typeof intent.fromRow !== 'number') return false;
+    if (!intent) return false;
     const level = intent.level || 'god';
+    // Голос «Пасс/Хочу ходить» от гостя (sendIntent с полем pass)
+    if (intent.pass && typeof intent.pass.vote === 'boolean') {
+      const gi = Number(intent.pass.gi) || 0;
+      const prefix = side === 'host' ? 'H' : 'G';
+      let mover = null;
+      if (level === 'god') mover = prefix + slot;
+      else if (level === 'phantom') mover = prefix + (this.net.phantomTeam ? this.net.phantomTeam.slot : slot);
+      else if (level === 'mortal' && slot % 6 === 0) mover = 'V' + ((side === 'host' ? 24 : 0) + Math.floor(slot / 6));
+      if (mover) this.passVote(level, gi, mover, intent.pass.vote);
+      return true;
+    }
+    if (typeof intent.fromRow !== 'number') return false;
     const prefix = side === 'host' ? 'H' : 'G';
     if (level === 'god') return this.applyGodIntent(prefix + slot, intent);
     // Карма и Смертные активны только в дуэли лагерёв
@@ -3025,15 +3278,18 @@ class CosmicChess {
     return false;
   }
 
-  // Уровень Богов: фигура с owner=owner, очередь её лагеря, ход легален
+  // Уровень Богов: фигура с owner=owner, очередь её лагеря, ход легален.
+  // Если на доске активен тур «Пасс/Хочу ходить» — ход только победителя.
   applyGodIntent(owner, intent) {
-    for (const gg of this.duelGames) {
+    for (let gi = 0; gi < this.duelGames.length; gi++) {
+      const gg = this.duelGames[gi];
       if (gg.status !== 'playing') continue;
       const e = gg.engine;
       const p = e.getPiece(intent.fromRow, intent.fromCol);
       if (!p || p.owner !== owner) continue;
       // Очерёдность: ходит только тот лагерь, чья очередь
       if (e.turn !== p.color) return false;
+      if (this.passActive('god', gi) && !this.passAllowsClick('god', gi, owner)) return false;
       if (!e.getMoves(intent.fromRow, intent.fromCol).some(m => m.row === intent.toRow && m.col === intent.toCol)) return false;
       const res = e.executeMove(intent.fromRow, intent.fromCol, intent.toRow, intent.toCol);
       gg.moveCount++;
@@ -3045,6 +3301,8 @@ class CosmicChess {
           this.onGodCapturedAtGodLevel(res.captured.godId, gameNum);
         }
       }
+      // Тур «Пасс/Хочу ходить» отработал — закрываем его
+      this.passCloseRound('god', gi);
       this.checkDuelGameEnd(gg);
       this.checkDuelOverAll();
       return true;
@@ -3052,24 +3310,30 @@ class CosmicChess {
     return false;
   }
 
-  // Уровень Кармы: фигура с ctl=ctl, очередь лагеря, ход легален (с рокировкой)
+  // Уровень Кармы: фигура с ctl=ctl, очередь лагеря, ход легален (с рокировкой).
+  // Если на доске активен тур «Пасс/Хочу ходить» — ход только победителя.
   applyPhantomIntent(ctl, intent) {
-    for (const pg of (this.duelPhantomGames || [])) {
+    const games = this.duelPhantomGames || [];
+    for (let gi = 0; gi < games.length; gi++) {
+      const pg = games[gi];
       if (pg.status !== 'playing') continue;
       const e = pg.engine;
       const p = e.getPiece(intent.fromRow, intent.fromCol);
       if (!p || (p.ctl || p.owner) !== ctl) continue;
       if (e.turn !== p.color) return false;
+      if (this.passActive('phantom', gi) && !this.passAllowsClick('phantom', gi, ctl)) return false;
       if (!pg.getLegalMoves(intent.fromRow, intent.fromCol).some(m => m.row === intent.toRow && m.col === intent.toCol)) return false;
       const res = pg.makeMove(intent.fromRow, intent.fromCol, intent.toRow, intent.toCol);
       if (!res) return false;
+      this.passCloseRound('phantom', gi);
       this.afterPhantomMove(pg, res);
       return true;
     }
     return false;
   }
 
-  // Уровень Смертных: фигура кластера owner=vicOwner, очередь лагеря
+  // Уровень Смертных: фигура кластера owner=vicOwner, очередь лагеря.
+  // Если активен тур «Пасс/Хочу ходить» — ход только победителя.
   applyMortalIntent(vicOwner, intent) {
     const mg = this.duelMortalGame;
     if (!mg || mg.status !== 'playing') return false;
@@ -3077,9 +3341,11 @@ class CosmicChess {
     const p = e.getPiece(intent.fromRow, intent.fromCol);
     if (!p || p.owner !== vicOwner) return false;
     if (e.turn !== p.color) return false;
+    if (this.passActive('mortal', 0) && !this.passAllowsClick('mortal', 0, vicOwner)) return false;
     if (!e.getMovesRaw(intent.fromRow, intent.fromCol).some(m => m.row === intent.toRow && m.col === intent.toCol)) return false;
     const res = mg.makeMove(intent.fromRow, intent.fromCol, intent.toRow, intent.toCol);
     if (!res) return false;
+    this.passCloseRound('mortal', 0);
     this.afterMortalMove(mg, res);
     return true;
   }
@@ -3114,20 +3380,29 @@ class CosmicChess {
 
   // Симулятор водит ботов на всех трёх уровнях дуэли (по одному ходу за тик
   // на каждой доске). Очерёдность: на каждой доске строго по очереди лагерей.
+  // Доски с активным туром «Пасс/Хочу ходить» боты НЕ трогают — их ход
+  // решает ролл (passTick/passBotMove).
   driveBotMoves() {
     if (this.netMode !== 'sim' || this.duelOver || !this.duelGames) return false;
     const slots = this.net && this.net.slotsView;
     if (!slots) return false;
-    let moved = this.driveGodBots(slots);
+    let moved = false;
+    for (let gi = 0; gi < this.duelGames.length; gi++) {
+      if (this.passActive('god', gi)) continue;
+      if (this.driveGodBots(slots, gi)) moved = true;
+    }
     if (this.net.campDuel) {
-      if (this.drivePhantomBots(slots)) moved = true;
-      if (this.driveMortalBots(slots)) moved = true;
+      for (let gi = 0; gi < (this.duelPhantomGames || []).length; gi++) {
+        if (this.passActive('phantom', gi)) continue;
+        if (this.drivePhantomBots(slots, gi)) moved = true;
+      }
+      if (!this.passActive('mortal', 0) && this.driveMortalBots(slots)) moved = true;
     }
     return moved;
   }
 
-  // Уровень Богов: боты водятся по owner (H/G + слот лобби)
-  driveGodBots(slots) {
+  // Уровень Богов: боты водятся по owner (H/G + слот лобби). gi — индекс доски.
+  driveGodBots(slots, gi) {
     if (!this._turnAt) this._turnAt = [];
     const BOT_GRACE_MS = 15000;
     const slotOf = (owner) => {
@@ -3136,110 +3411,108 @@ class CosmicChess {
       return list[Number(owner.slice(1))];
     };
     let moved = false;
-    for (let gi = 0; gi < this.duelGames.length; gi++) {
-      const gg = this.duelGames[gi];
-      if (gg.status !== 'playing') continue;
-      const e = gg.engine;
-      const color = e.turn;
-      // Время начала текущего хода (сбрасывается после каждого хода)
-      const mark = this._turnAt[gi];
-      if (!mark || mark.color !== color || mark.move !== gg.moveCount) {
-        this._turnAt[gi] = { color, move: gg.moveCount, at: Date.now() };
-      }
-      // У лагеря, чья очередь, нет ни одного хода — пропускаем ход
-      if (e.getAllLegalMoves(color).length === 0) {
-        e.turn = color === 'w' ? 'b' : 'w';
-        moved = true;
-        continue;
-      }
-      // Пока в очереди есть живой человек с ходом — боты не торопят его (15 сек)
-      let humanAlive = false;
-      for (let r = 0; r < e.size && !humanAlive; r++)
-        for (let c = 0; c < e.size && !humanAlive; c++) {
-          const p = e.getPiece(r, c);
-          if (p && p.color === color && p.owner) {
-            const s = slotOf(p.owner);
-            if (s && s.kind === 'human' && s.online && e.getMoves(r, c).length > 0) humanAlive = true;
-          }
+    const gg = this.duelGames[gi];
+    if (!gg || gg.status !== 'playing') return false;
+    const e = gg.engine;
+    const color = e.turn;
+    // Время начала текущего хода (сбрасывается после каждого хода)
+    const mark = this._turnAt[gi];
+    if (!mark || mark.color !== color || mark.move !== gg.moveCount) {
+      this._turnAt[gi] = { color, move: gg.moveCount, at: Date.now() };
+    }
+    // У лагеря, чья очередь, нет ни одного хода — пропускаем ход
+    if (e.getAllLegalMoves(color).length === 0) {
+      e.turn = color === 'w' ? 'b' : 'w';
+      moved = true;
+      return moved;
+    }
+    // Пока в очереди есть живой человек с ходом — боты не торопят его (15 сек)
+    let humanAlive = false;
+    for (let r = 0; r < e.size && !humanAlive; r++)
+      for (let c = 0; c < e.size && !humanAlive; c++) {
+        const p = e.getPiece(r, c);
+        if (p && p.color === color && p.owner) {
+          const s = slotOf(p.owner);
+          if (s && s.kind === 'human' && s.online && e.getMoves(r, c).length > 0) humanAlive = true;
         }
-      if (humanAlive && Date.now() - this._turnAt[gi].at < BOT_GRACE_MS) continue;
-      const owners = [];
-      for (let r = 0; r < e.size; r++)
-        for (let c = 0; c < e.size; c++) {
-          const p = e.getPiece(r, c);
-          if (p && p.color === color && p.owner && slotOf(p.owner) &&
-              slotOf(p.owner).kind === 'bot' && owners.indexOf(p.owner) < 0) owners.push(p.owner);
-        }
-      for (let i = owners.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        const t = owners[i]; owners[i] = owners[j]; owners[j] = t;
       }
-      for (const owner of owners) {
-        const mv = new ChessAI(e).getBestMove(null, owner);
-        if (!mv) continue;
-        const res = e.executeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
-        gg.moveCount++;
-        if (res.captured) {
-          this.addLog(`[${gg.name}] Бот срубил: ${PIECES[res.captured.type].name}!`, 'log-capture');
-          if (res.captured.godId) {
-            const gameNum = parseInt(gg.name.replace(/\D/g, ''));
-            this.onGodCapturedAtGodLevel(res.captured.godId, gameNum);
-          }
-        }
-        this.checkDuelGameEnd(gg);
-        moved = true;
-        break;
+    if (humanAlive && Date.now() - this._turnAt[gi].at < BOT_GRACE_MS) return false;
+    const owners = [];
+    for (let r = 0; r < e.size; r++)
+      for (let c = 0; c < e.size; c++) {
+        const p = e.getPiece(r, c);
+        if (p && p.color === color && p.owner && slotOf(p.owner) &&
+            slotOf(p.owner).kind === 'bot' && owners.indexOf(p.owner) < 0) owners.push(p.owner);
       }
+    for (let i = owners.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = owners[i]; owners[i] = owners[j]; owners[j] = t;
+    }
+    for (const owner of owners) {
+      const mv = new ChessAI(e).getBestMove(null, owner);
+      if (!mv) continue;
+      const res = e.executeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
+      gg.moveCount++;
+      if (res.captured) {
+        this.addLog(`[${gg.name}] Бот срубил: ${PIECES[res.captured.type].name}!`, 'log-capture');
+        if (res.captured.godId) {
+          const gameNum = parseInt(gg.name.replace(/\D/g, ''));
+          this.onGodCapturedAtGodLevel(res.captured.godId, gameNum);
+        }
+      }
+      this.checkDuelGameEnd(gg);
+      moved = true;
+      break;
     }
     return moved;
   }
 
-  // Уровень Кармы: боты водятся по ctl (H/G + слот команды Фантомных)
-  drivePhantomBots(slots) {
+  // Уровень Кармы: боты водятся по ctl (H/G + слот команды Фантомных). gi — индекс доски.
+  drivePhantomBots(slots, gi) {
     if (!this.duelPhantomGames) return false;
     if (!this._turnAtPh) this._turnAtPh = [];
     const BOT_GRACE_MS = 15000;
     let moved = false;
-    this.duelPhantomGames.forEach((pg, gi) => {
-      if (pg.status !== 'playing') return;
-      const e = pg.engine;
-      const color = e.turn;
-      const prefix = color === 'b' ? 'H' : 'G'; // хозяин = чёрные, гость = белые
-      const roster = color === 'b' ? (slots.hostPhantom || []) : (slots.guestPhantom || []);
-      const mark = this._turnAtPh[gi];
-      if (!mark || mark.color !== color || mark.move !== pg.moveCount) {
-        this._turnAtPh[gi] = { color, move: pg.moveCount, at: Date.now() };
-      }
-      // У лагеря, чья очередь, нет ни одного хода — пропускаем ход
-      if (!this.phantomColorHasMoves(pg, color)) {
-        e.turn = color === 'w' ? 'b' : 'w';
-        moved = true;
-        return;
-      }
-      // Пока в очереди живой человек с ходом — боты не торопят его (15 сек)
-      let humanAlive = false;
-      for (let s = 0; s < roster.length && !humanAlive; s++) {
-        const sl = roster[s];
-        if (sl && sl.kind === 'human' && sl.online && this.ctlHasMoves(pg, prefix + s)) humanAlive = true;
-      }
-      if (humanAlive && Date.now() - this._turnAtPh[gi].at < BOT_GRACE_MS) return;
-      // Ход бота: один за тик на доску
-      for (let s = 0; s < roster.length; s++) {
-        const sl = roster[s];
-        if (!sl || sl.kind !== 'bot') continue;
-        const mv = this.duelBotPick(e, prefix + s, (r, c) => pg.getLegalMoves(r, c));
-        if (!mv) continue;
-        const res = pg.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
-        if (!res) continue;
-        this.afterPhantomMove(pg, res);
-        moved = true;
-        break;
-      }
-    });
+    const pg = this.duelPhantomGames[gi];
+    if (!pg || pg.status !== 'playing') return false;
+    const e = pg.engine;
+    const color = e.turn;
+    const prefix = color === 'b' ? 'H' : 'G'; // хозяин = чёрные, гость = белые
+    const roster = color === 'b' ? (slots.hostPhantom || []) : (slots.guestPhantom || []);
+    const mark = this._turnAtPh[gi];
+    if (!mark || mark.color !== color || mark.move !== pg.moveCount) {
+      this._turnAtPh[gi] = { color, move: pg.moveCount, at: Date.now() };
+    }
+    // У лагеря, чья очередь, нет ни одного хода — пропускаем ход
+    if (!this.phantomColorHasMoves(pg, color)) {
+      e.turn = color === 'w' ? 'b' : 'w';
+      moved = true;
+      return moved;
+    }
+    // Пока в очереди живой человек с ходом — боты не торопят его (15 сек)
+    let humanAlive = false;
+    for (let s = 0; s < roster.length && !humanAlive; s++) {
+      const sl = roster[s];
+      if (sl && sl.kind === 'human' && sl.online && this.ctlHasMoves(pg, prefix + s)) humanAlive = true;
+    }
+    if (humanAlive && Date.now() - this._turnAtPh[gi].at < BOT_GRACE_MS) return false;
+    // Ход бота: один за тик на доску
+    for (let s = 0; s < roster.length; s++) {
+      const sl = roster[s];
+      if (!sl || sl.kind !== 'bot') continue;
+      const mv = this.duelBotPick(e, prefix + s, (r, c) => pg.getLegalMoves(r, c));
+      if (!mv) continue;
+      const res = pg.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
+      if (!res) continue;
+      this.afterPhantomMove(pg, res);
+      moved = true;
+      break;
+    }
     return moved;
   }
 
-  // Уровень Смертных: боты водятся наместниками (кластер owner 'V'+idx)
+  // Уровень Смертных: боты водятся наместниками (кластер owner 'V'+idx).
+  // Вызывается только когда тур «Пасс/Хочу ходить» не активен (driveBotMoves).
   driveMortalBots(slots) {
     const mg = this.duelMortalGame;
     if (!mg || mg.status !== 'playing') return false;
@@ -3414,7 +3687,51 @@ class CosmicChess {
       gods: (this.duelGames || []).map(serGame),
       phantoms: campDuel ? (this.duelPhantomGames || []).map(serGame) : [],
       mortal: campDuel && this.duelMortalGame ? serGame(this.duelMortalGame) : null,
+      pass: this.buildPassSnapshot(),
     };
+  }
+
+  // Сериализация туров «Пасс/Хочу ходить» (симулятор → гостям)
+  buildPassSnapshot() {
+    const ser = (st) => st ? {
+      phase: st.phase, votes: st.votes, rolls: st.rolls, lastRolls: st.lastRolls || {},
+      roundNo: st.roundNo, deadline: st.deadline, resolveAt: st.resolveAt, winner: st.winner || null,
+    } : null;
+    return {
+      god: (this.passState ? this.passState.god : []).map(ser),
+      phantom: (this.passState ? this.passState.phantom : []).map(ser),
+      mortal: ser(this.passState && this.passState.mortal),
+    };
+  }
+
+  // Гость: применить туры «Пасс/Хочу ходить» из снимка. Состояние туров
+  // авторитетно у симулятора — гость только отображает его и голосует
+  // (голос уезжает на сервер в составе намерения/опроса и возвращается
+  // в следующем снимке).
+  applyPassSnapshot(ps) {
+    if (!ps || !this.passState) return;
+    const ap = (st, d) => {
+      if (!st || !d) return;
+      st.phase = d.phase || 'idle';
+      st.votes = d.votes || {};
+      st.rolls = d.rolls || {};
+      st.lastRolls = d.lastRolls || {};
+      st.roundNo = d.roundNo || 0;
+      st.deadline = d.deadline || 0;
+      st.resolveAt = d.resolveAt || 0;
+      st.winner = d.winner || null;
+    };
+    (ps.god || []).forEach((d, i) => ap(this.passState.god[i], d));
+    (ps.phantom || []).forEach((d, i) => ap(this.passState.phantom[i], d));
+    ap(this.passState.mortal, ps.mortal);
+  }
+
+  // Гость: отправить свой голос «Пасс/Хочу ходить» симулятору через
+  // существующий канал намерений (sendIntent) — сервер не меняется.
+  // level: 'god' | 'phantom' | 'mortal'.
+  passSendVote(level, gi, mover, vote) {
+    if (!this.net || !this.net.duelId) return;
+    this.net.sendIntent({ level, pass: { gi, vote: !!vote } });
   }
 
   // Гость: восстановить доски из снимка (v2 или старый массив из 6 досок Богов)
@@ -3462,6 +3779,7 @@ class CosmicChess {
     (snap.gods || []).forEach((g, i) => applyGame(this.duelGames[i], g));
     (snap.phantoms || []).forEach((g, i) => applyGame(this.duelPhantomGames && this.duelPhantomGames[i], g));
     if (snap.mortal) applyGame(this.duelMortalGame, snap.mortal);
+    if (snap.pass) this.applyPassSnapshot(snap.pass);
     // Перепроверка выделений после синхронизации
     if (this.selected) {
       const gg = this.duelGames[this.selected.game];
@@ -3491,6 +3809,535 @@ class CosmicChess {
   }
 
   // ----------------------------------------------------------
+  // ПАСС / Я ХОЧУ ХОДИТЬ (все уровни)
+  // Каждый игрок, который МОЖЕТ ходить в текущем туре, выбирает:
+  // ходить или Пасс. Если хотят ходить несколько — ролл между ними;
+  // если никто не хочет — тоже ролл; при равенстве максимального
+  // значения победители роллятся между собой, остальные остаются
+  // в предыдущем туре и в ролле больше не участвуют. Все решения
+  // принимаются АВТОРОЛЛОМ по таймеру — вписывать ничего не нужно.
+  // ----------------------------------------------------------
+  initPassSystem() {
+    this.PASS_WINDOW_MS = 5000;   // решение «Пасс / Я хочу ходить»: не нажал = автоматически Пасс
+    this.PASS_MOVE_MS = 5000;     // таймер хода победителю: не сходил за 5 с — ход за тебя делает ИИ
+    this.PASS_RESULT_MS = 1500;   // пауза на показ результата ролла (бот ходит сразу после неё)
+    const newState = () => ({ phase: 'idle', votes: {}, rolls: {}, lastRolls: {}, roundNo: 0, deadline: 0, resolveAt: 0, graceAt: 0, winner: null });
+    this.passState = {
+      god: [1, 2, 3, 4, 5, 6].map(newState),
+      phantom: [1, 2, 3, 4, 5, 6].map(newState),
+      mortal: newState(),
+    };
+    this._passTimer = setInterval(() => this.passTick(), 500);
+  }
+
+  passGames(level) {
+    if (level === 'god') return (this.netMode ? this.duelGames : this.godGames) || [];
+    if (level === 'phantom') {
+      const gs = this.netMode ? this.duelPhantomGames : this.phantomGames;
+      return gs || [];
+    }
+    const mg = this.netMode ? this.duelMortalGame : this.mortalGame;
+    return mg ? [mg] : [];
+  }
+
+  passStateOf(level, gi) {
+    const st = this.passState;
+    if (!st) return null;
+    if (level === 'mortal') return st.mortal;
+    if (level === 'phantom') return st.phantom[gi] || null;
+    return st.god[gi] || null;
+  }
+
+  // Игроки (владельцы фигур), которые МОГУТ ходить в текущем туре уровня
+  passMovers(level, gi) {
+    const games = this.passGames(level);
+    const g = games[gi];
+    if (!g || g.status !== 'playing') return [];
+    const e = g.engine;
+    const keyOf = (p) => (level === 'god' ? p.owner : level === 'phantom' ? (p.ctl || p.owner) : p.owner);
+    const movers = [];
+    for (let r = 0; r < e.size; r++) {
+      for (let c = 0; c < e.size; c++) {
+        const p = e.getPiece(r, c);
+        if (!p || p.color !== e.turn) continue;
+        const legal = level === 'phantom' ? g.getLegalMoves(r, c) : (level === 'god' ? e.getMoves(r, c) : e.getMovesRaw(r, c));
+        if (!legal.length) continue;
+        const k = keyOf(p);
+        if (k && movers.indexOf(k) < 0) movers.push(k);
+      }
+    }
+    return movers;
+  }
+
+  // Слот, управляющий игроком-идентификатором mover на данном уровне.
+  // god: H/G+слот лобби → slots.host/guest; phantom: H/G+слот команды
+  // Фантомных → slots.hostPhantom/guestPhantom (96 слотов); mortal: V{vic}
+  // → slots.hostMortal/guestMortal (24 наместника; vic=(host?24:0)+i).
+  passSlotOf(level, mover) {
+    const slots = this.net && this.net.slotsView;
+    if (!slots || !mover) return null;
+    if (level === 'god') {
+      const side = mover[0] === 'H' ? 'host' : 'guest';
+      return (slots[side] || [])[Number(mover.slice(1))] || null;
+    }
+    if (level === 'phantom') {
+      const roster = mover[0] === 'H' ? (slots.hostPhantom || []) : (slots.guestPhantom || []);
+      return roster[Number(mover.slice(1))] || null;
+    }
+    if (level === 'mortal') {
+      const vic = Number(String(mover).slice(1));
+      if (isNaN(vic)) return null;
+      const isHost = vic >= 24;
+      const roster = isHost ? (slots.hostMortal || []) : (slots.guestMortal || []);
+      return roster[vic - (isHost ? 24 : 0)] || null;
+    }
+    return null;
+  }
+
+  // Живой ли человек управляет этим игроком-идентификатором на уровне
+  passMoverIsHuman(level, mover) {
+    const sl = this.passSlotOf(level, mover);
+    return !!(sl && sl.kind === 'human' && sl.online);
+  }
+
+  // Живые люди, которые МОГУТ ходить в текущем туре уровня: [{mover}].
+  // Берём тех же movers, что и тур (passMovers), и оставляем только тех,
+  // чей слот — живой человек (иначе доску водит обычный драйвер ботов).
+  passLivingHumans(level, gi) {
+    if (!this.net || !this.net.slotsView) return [];
+    return this.passMovers(level, gi)
+      .filter(m => this.passMoverIsHuman(level, m))
+      .map(m => ({ mover: m }));
+  }
+
+  // Запустить тур «Пасс/Хочу ходить» для уровня (одной доски)
+  passOpenRound(level, gi) {
+    const st = this.passStateOf(level, gi);
+    if (!st || st.phase !== 'idle') return;
+    const movers = this.passMovers(level, gi);
+    if (!movers.length) return;
+    st.phase = 'voting';
+    st.votes = {};
+    st.rolls = {};
+    st.roundNo = 0;
+    st.graceAt = 0;
+    st.deadline = Date.now() + this.PASS_WINDOW_MS;
+    this.addLog('🕐 Уровень ' + (level === 'god' ? 'Богов' : level === 'phantom' ? 'Кармы (мир ' + (gi + 1) + ')' : 'Смертных') +
+      ': кто хочет ходить — выбор «Пасс / Я хочу ходить» (' + Math.round(this.PASS_WINDOW_MS / 1000) + ' с; не нажал = автоматически Пасс).', 'log-match');
+    this.renderAll();
+  }
+
+  // Голос игрока: true = хочу ходить, false = Пасс
+  passVote(level, gi, mover, want) {
+    const st = this.passStateOf(level, gi);
+    if (!st || st.phase !== 'voting') return;
+    if (st.votes[mover] !== undefined) return; // голос уже дан
+    st.votes[mover] = !!want;
+    this.renderAll();
+  }
+
+  // Голос от гостя: авторитет у симулятора, но гость тоже фиксирует его
+  // локально, чтобы кнопка не мигала до следующего снимка
+  passVoteLocal(level, gi, mover, want) {
+    const st = this.passStateOf(level, gi);
+    if (!st || st.phase !== 'voting') return;
+    if (st.votes[mover] === undefined) st.votes[mover] = !!want;
+  }
+
+  // Игроки, ещё не давшие голос (в текущем туре)
+  passPendingVoters(level, gi) {
+    const st = this.passStateOf(level, gi);
+    if (!st || st.phase !== 'voting') return [];
+    return this.passMovers(level, gi).filter(m => st.votes[m] === undefined);
+  }
+
+  // Разрешить тур: кто ходит. Все решения — АВТОРОЛЛОМ.
+  // st.rolls хранит {mover: roll} ТЕКУЩЕГО раунда; st.lastRolls — броски
+  // предыдущего раунда (для панели). Равные максимумы → перерброс только
+  // между победителями раунда; остальные остаются в предыдущем туре.
+  passResolveRound(level, gi) {
+    const st = this.passStateOf(level, gi);
+    if (!st) return;
+    const movers = this.passMovers(level, gi);
+    if (!movers.length) { st.phase = 'idle'; return; }
+    const nm = (k) => this.passMoverName(level, k);
+    st.roundNo++;
+    st.lastRolls = st.rolls;
+    st.rolls = {};
+    if (st.phase === 'voting') {
+      // Нет ответа за окно — АВТОРОЛЛ за отсутствующего (Пасс)
+      for (const m of movers) if (st.votes[m] === undefined) st.votes[m] = false;
+      const want = movers.filter(m => st.votes[m]);
+      if (want.length === 0) {
+        this.addLog('🎲 Уровень ' + this.passLevelName(level, gi) +
+          ': никто не хочет ходить — ролл между всеми, кто может ходить.', 'log-match');
+        for (const m of movers) st.rolls[m] = rollDice();
+      } else if (want.length === 1) {
+        st.rolls[want[0]] = 6; // единственный хотевший — ходит без ролла
+        this.addLog('✋ ' + nm(want[0]) + ' хочет ходить — ходит ' + nm(want[0]) + '.', 'log-match');
+      } else {
+        this.addLog('🎲 Несколько хотят ходить (' + want.map(nm).join(', ') + ') — ролл между ними.', 'log-match');
+        for (const m of want) st.rolls[m] = rollDice();
+      }
+    }
+    // Победитель раунда: максимум броска среди участников этого раунда.
+    // Равные максимумы → эти игроки роллятся между собой (повторяем,
+    // пока не останется один максимум); остальные остаются в предыдущем
+    // туре и в перербросе больше не участвуют.
+    const participants = Object.keys(st.rolls);
+    let maxV = 0;
+    for (const m of participants) maxV = Math.max(maxV, st.rolls[m]);
+    let winners = participants.filter(m => st.rolls[m] === maxV);
+    let guard = 0;
+    while (winners.length > 1 && guard < 12) {
+      guard++;
+      this.addLog('🎲 Ровно по ' + maxV + ' у ' + winners.map(nm).join(', ') +
+        ' — ролл между ними; остальные остаются в предыдущем туре и в ролле не участвуют.', 'log-match');
+      const tied = winners.slice();
+      const rr = {};
+      for (const m of tied) rr[m] = rollDice();
+      st.rolls = rr;
+      let mx = 0;
+      for (const m of tied) mx = Math.max(mx, rr[m]);
+      winners = tied.filter(m => rr[m] === mx);
+      maxV = mx;
+    }
+    if (winners.length > 1) {
+      // Страховка: равенство не разрешилось — решаем жребием
+      winners = [winners[Math.floor(Math.random() * winners.length)]];
+      this.addLog('🎲 Равенство не разрешилось — жребий: ходит ' + nm(winners[0]) + '.', 'log-match');
+    }
+    st.phase = 'chosen';
+    st.winner = winners[0];
+    st.graceAt = 0;
+    // Таймер хода = 5 секунд. Победитель-человек успевает сделать ход сам;
+    // не сходил за 5 с — ход за него делает ИИ (passExecuteMove → passBotMove).
+    // Победитель-бот ходит сразу после короткой паузы показа результата.
+    const isHumanWinner = this.passMoverIsHuman(level, st.winner);
+    st.resolveAt = Date.now() + (isHumanWinner ? this.PASS_MOVE_MS : this.PASS_RESULT_MS);
+    this.addLog('🎲 Ролл: ' + Object.keys(st.rolls).map(m => nm(m) + ' ' + st.rolls[m]).join(' · ') +
+      ' → ходит ' + nm(st.winner) + (isHumanWinner ? ' (5 с на ход, иначе ИИ)' : '') + '.', 'log-rank');
+    this.renderAll();
+  }
+
+  passLevelName(level, gi) {
+    if (level === 'god') return 'Богов';
+    if (level === 'phantom') return 'Кармы (мир ' + (gi + 1) + ')';
+    return 'Смертных';
+  }
+
+  // Отображаемое имя игрока-идентификатора на уровне. level нужен, потому что
+  // префиксы H/G встречаются и на Богов (слот лобби), и на Карме (слот команды
+  // Фантомных); V{vic} — наместник Смертных (показываем 1-based через vicLabel).
+  passMoverName(level, m) {
+    if (!m) return '?';
+    const sl = this.passSlotOf(level, m);
+    const base = m[0] === 'V' ? vicLabel(m) : (sl && sl.name ? sl.name : m);
+    return base + (sl && sl.kind === 'bot' ? ' 🤖' : '');
+  }
+
+  // Тик: таймеры туров «Пасс/Хочу ходить» + автооткрытие туров.
+  // Тур открывается, когда на доске ход лагеря, в котором есть живой
+  // человек (иначе доску водит обычный драйвер ботов — без туров).
+  passTick() {
+    if (!this.passState || !this.netMode) return;
+    let changed = false;
+    // Все доски всех уровней: 6 игр Богов + 6 фантомных миров + Смертные
+    const levels = [];
+    for (let i = 0; i < this.passGames('god').length; i++) levels.push(['god', i]);
+    for (let i = 0; i < this.passGames('phantom').length; i++) levels.push(['phantom', i]);
+    if (this.passGames('mortal').length) levels.push(['mortal', 0]);
+    for (const [level, gi] of levels) {
+      const st = this.passStateOf(level, gi);
+      if (!st) continue;
+      if (st.phase === 'idle') {
+        this.passMaybeOpenRound(level, gi);
+        continue;
+      }
+      const now = Date.now();
+      if (this.netMode !== 'sim') continue; // гость: туры разрешает симулятор
+      if (st.phase === 'voting' && now >= st.deadline) {
+        this.passResolveRound(level, gi);
+        changed = true;
+      } else if (st.phase === 'chosen' && now >= st.resolveAt) {
+        // Таймер хода истёк: победитель-человек не успел — ход за него делает ИИ
+        // (если он успел сходить, тур уже закрыт и сюда мы не попадём).
+        this.passExecuteMove(level, gi);
+        changed = true;
+      }
+    }
+    if (changed && this.netMode === 'sim' && this.net && this.net.schedulePush) this.net.schedulePush();
+    // Панель перерисовываем всегда (у гостя — по снимку симулятора)
+    this.renderPassPanel();
+  }
+
+  // Открыть тур, если доска ждёт решения: ход лагеря, в котором ЕСТЬ
+  // живой человек, который может ходить (иначе доску водит драйвер ботов).
+  passMaybeOpenRound(level, gi) {
+    const games = this.passGames(level);
+    const g = games[gi];
+    if (!g || g.status !== 'playing') return;
+    const humans = this.passLivingHumans(level, gi);
+    if (!humans.length) return;
+    const anyHumanMove = humans.some(h => this.passMoverHasMoves(level, gi, h.mover));
+    if (!anyHumanMove) return;
+    this.passOpenRound(level, gi);
+  }
+
+  // Может ли конкретный игрок (mover) сделать хоть один ход в текущей позиции
+  passMoverHasMoves(level, gi, mover) {
+    const games = this.passGames(level);
+    const g = games[gi];
+    if (!g || g.status !== 'playing') return false;
+    const e = g.engine;
+    for (let r = 0; r < e.size; r++) {
+      for (let c = 0; c < e.size; c++) {
+        const p = e.getPiece(r, c);
+        if (!p || p.color !== e.turn) continue;
+        const key = level === 'god' ? p.owner : level === 'phantom' ? (p.ctl || p.owner) : p.owner;
+        if (key !== mover) continue;
+        const legal = level === 'phantom' ? g.getLegalMoves(r, c) : (level === 'god' ? e.getMoves(r, c) : e.getMovesRaw(r, c));
+        if (legal.length) return true;
+      }
+    }
+    return false;
+  }
+
+  // Исполнить победивший ход: в сетевом режиме симулятора ход делает
+  // бот-победитель; у гостя победитель просто получает право клика
+  // (клик по фигуре шлёт намерение, симулятор его применит).
+  // ВАЖНО: тур НЕ закрывается до самого хода — иначе симулятор успеет
+  // сходить драйвером ботов раньше победителя ролла.
+  passExecuteMove(level, gi) {
+    const st = this.passStateOf(level, gi);
+    if (!st || st.phase !== 'chosen') return;
+    const winner = st.winner;
+    if (this.netMode === 'sim') {
+      const ok = this.passBotMove(level, gi, winner);
+      if (ok) this.passCloseRound(level, gi);
+      this.renderAll();
+      return;
+    }
+    // Гость: победитель определён — клик по его фигуре делает ход.
+    // Тур закрывается после применения намерения (applyDuelIntent).
+    this.renderAll();
+  }
+
+
+
+  // Ход бота-победителя (симулятор)
+  passBotMove(level, gi, winner) {
+    const games = this.passGames(level);
+    const g = games[gi];
+    if (!g || g.status !== 'playing') return;
+    const e = g.engine;
+    let best = null, bestScore = -Infinity;
+    const movesFn = level === 'phantom' ? ((r, c) => g.getLegalMoves(r, c)) : (level === 'god' ? ((r, c) => e.getMoves(r, c)) : ((r, c) => e.getMovesRaw(r, c)));
+    for (let r = 0; r < e.size; r++) {
+      for (let c = 0; c < e.size; c++) {
+        const p = e.getPiece(r, c);
+        if (!p || p.color !== e.turn) continue;
+        const key = level === 'god' ? p.owner : level === 'phantom' ? (p.ctl || p.owner) : p.owner;
+        if (key !== winner) continue;
+        for (const m of movesFn(r, c)) {
+          const cap = e.getPiece(m.row, m.col);
+          let score = Math.random() * 1.5;
+          if (cap) score += (PIECES[cap.type] ? PIECES[cap.type].value : 1) * 10;
+          if (score > bestScore) { bestScore = score; best = { fromRow: r, fromCol: c, toRow: m.row, toCol: m.col }; }
+        }
+      }
+    }
+    if (!best) return false;
+    this.passApplyMove(level, gi, best);
+    return true;
+  }
+
+  // Применить ход победившего игрока (общий для бота и намерения гостя)
+  passApplyMove(level, gi, mv) {
+    const games = this.passGames(level);
+    const g = games[gi];
+    if (!g || g.status !== 'playing') return false;
+    const e = g.engine;
+    let res = null;
+    if (level === 'god') {
+      res = e.executeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
+      g.moveCount++;
+      if (res.captured && res.captured.godId) {
+        const gameNum = parseInt(g.name.replace(/\D/g, ''));
+        this.onGodCapturedAtGodLevel(res.captured.godId, gameNum);
+      }
+      this.checkDuelGameEnd(g);
+    } else if (level === 'phantom') {
+      res = g.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
+      if (!res) return false;
+      if (this.netMode === 'sim') this.afterPhantomMove(g, res);
+      else {
+        if (res.karmaDestroyed) this.onKarmaDestroyed(res.karmaDestroyed, g.gameNum);
+        if (g.status === 'finished') this.addLog('[Фантомный мир ' + g.gameNum + '] партия завершена!', 'log-rank');
+      }
+      if (g.status === 'playing' && g.moveCount % 8 === 0) this.godAutoMove(g.gameNum);
+    } else {
+      res = g.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
+      if (!res) return false;
+      if (this.netMode === 'sim') this.afterMortalMove(g, res);
+      else {
+        if (g.status === 'finished') this.addLog('[Смертные] партия завершена!', 'log-rank');
+        if (g.status === 'playing' && g.moveCount > 0 && g.moveCount % 36 === 0) this.triggerPhantomPhase();
+      }
+    }
+    this.checkDuelOverAll();
+    return true;
+  }
+
+  // Можно ли сейчас кликать фигуру (учитывает тур «Пасс/Хочу ходить»)
+  passAllowsClick(level, gi, mover) {
+    const st = this.passStateOf(level, gi);
+    if (!st || st.phase === 'idle') return true; // нет активного тура — клики свободны
+    if (st.phase === 'chosen') return st.winner === mover;
+    return false; // идёт голосование/перерброс — клики заблокированы
+  }
+
+  // Активен ли тур «Пасс/Хочу ходить» на уровне (для блокировки кликов)
+  passActive(level, gi) {
+    const st = this.passStateOf(level, gi);
+    return !!(st && st.phase !== 'idle');
+  }
+
+  // Закрыть тур после ХОДА победителя (намерение применено симулятором)
+  passCloseRound(level, gi) {
+    const st = this.passStateOf(level, gi);
+    if (!st || st.phase === 'idle') return;
+    st.phase = 'idle';
+    st.votes = {}; st.rolls = {}; st.lastRolls = {}; st.roundNo = 0;
+    st.deadline = 0; st.resolveAt = 0; st.graceAt = 0; st.winner = null;
+  }
+
+  // Мой игрок-идентификатор на уровне (для кнопки «Пасс/Хочу ходить»)
+  passMyMover(level) {
+    if (this.netMode === 'sim') return null; // симулятор не голосует — он водит ботов
+    return this.myDuelOwner(level);
+  }
+
+  // Дала ли я уже голос в текущем туре
+  passMyVote(level, gi) {
+    const st = this.passStateOf(level, gi);
+    const me = this.passMyMover(level);
+    if (!st || !me) return undefined;
+    return st.votes[me];
+  }
+
+  // ----------------------------------------------------------
+  // ПАНЕЛЬ «ПАСС / Я ХОЧУ ХОДИТЬ»: показ текущих туров всех уровней
+  // ----------------------------------------------------------
+  renderPassPanel() {
+    const panel = document.getElementById('pass-panel');
+    if (!panel) return;
+    if (!this.passState || !this.netMode) { panel.classList.add('hidden'); panel.innerHTML = ''; return; }
+    const rows = [];
+    const levelTitle = { god: 'Боги', phantom: 'Карма', mortal: 'Смертные' };
+    const fmtRolls = (level, st) => {
+      const parts = Object.keys(st.rolls).map(m => this.passMoverName(level, m) + ' 🎲' + st.rolls[m]);
+      return parts.join(' · ');
+    };
+    const addRow = (level, gi, name) => {
+      const st = this.passStateOf(level, gi);
+      if (!st || st.phase === 'idle') return;
+      const me = this.passMyMover(level);
+      let html = '<div class="pass-row pass-' + st.phase + '">';
+      html += '<b>' + name + '</b> ';
+      if (st.phase === 'voting') {
+        const left = Math.max(0, Math.ceil((st.deadline - Date.now()) / 1000));
+        const myVote = me !== null && st.votes[me] !== undefined ? st.votes[me] : null;
+        html += '⏳ ' + left + ' с · ';
+        if (me !== null && st.votes[me] === undefined) {
+          html += '<button class="pass-btn pass-want" data-level="' + level + '" data-gi="' + gi + '" data-vote="1">✋ Я хочу ходить</button> ' +
+            '<button class="pass-btn pass-pass" data-level="' + level + '" data-gi="' + gi + '" data-vote="0">⏭ Пасс</button>';
+        } else if (myVote === true) html += '<span class="pass-mine">✋ вы хотите ходить</span>';
+        else if (myVote === false) html += '<span class="pass-mine">⏭ вы — Пасс</span>';
+        else html += '<span class="pass-mine">ждём голосов…</span>';
+      } else if (st.phase === 'reroll') {
+        html += '🎲 перерброс: ' + fmtRolls(level, st);
+      } else if (st.phase === 'chosen') {
+        const myMover = this.passMyMover(level);
+        const isMe = !!(myMover && myMover === st.winner);
+        let hint = '';
+        if (this.passMoverIsHuman(level, st.winner)) {
+          const left = Math.max(0, Math.ceil((st.resolveAt - Date.now()) / 1000));
+          hint = isMe ? ', ваш ход (' + left + ' с, иначе ИИ)' : ', ждём ход (' + left + ' с)';
+        }
+        html += '➡ ходит <b>' + this.passMoverName(level, st.winner) + '</b>' + hint + ' (' + fmtRolls(level, st) + ')';
+      }
+      html += '</div>';
+      rows.push(html);
+    };
+    (this.netMode ? this.duelGames : []).forEach((gg, gi) => {
+      if (gg && gg.status === 'playing') addRow('god', gi, gg.name);
+    });
+    const ph = this.netMode ? this.duelPhantomGames : null;
+    if (ph) ph.forEach((pg, gi) => {
+      if (pg && pg.status === 'playing') addRow('phantom', gi, 'Карма ' + (gi + 1));
+    });
+    const mg = this.netMode ? this.duelMortalGame : null;
+    if (mg && mg.status === 'playing') addRow('mortal', 0, 'Смертные');
+    if (!rows.length) { panel.classList.add('hidden'); panel.innerHTML = ''; return; }
+    panel.classList.remove('hidden');
+    panel.innerHTML = '<div class="pass-title">🎲 ПАСС / Я ХОЧУ ХОДИТЬ</div>' + rows.join('');
+    // Кнопки голосов
+    panel.querySelectorAll('.pass-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const level = btn.getAttribute('data-level');
+        const gi = Number(btn.getAttribute('data-gi'));
+        const vote = btn.getAttribute('data-vote') === '1';
+        const me = this.passMyMover(level);
+        if (me === null) return;
+        if (this.netMode === 'sim') this.passVote(level, gi, me, vote);
+        else { this.passVoteLocal(level, gi, me, vote); this.passSendVote(level, gi, me, vote); }
+        this.renderAll();
+      });
+    });
+  }
+
+  // Очистить все туры (смена игры/дуэли)
+  passResetAll() {
+    if (!this.passState) return;
+    for (const st of [...this.passState.god, this.passState.mortal, ...this.passState.phantom]) {
+      st.phase = 'idle'; st.votes = {}; st.rolls = {}; st.lastRolls = {}; st.roundNo = 0;
+      st.deadline = 0; st.resolveAt = 0; st.graceAt = 0; st.winner = null;
+    }
+  }
+
+  // ----------------------------------------------------------
+  // АВТОРОЛЛ НАЧАЛА: кто ходит первым решается броском кости.
+  // Первыми начинают СМЕРТНЫЕ (их очередь всегда первая). На Уровнях
+  // Богов и Кармы стартовая сторона ('w'/'b') выбирается автороллом.
+  // ----------------------------------------------------------
+  applyStartRolls() {
+    const first = startTurnRoll(); // авторолл: кто из лагерей ходит первым
+    const nm = (c) => (c === 'w' ? 'Белые' : 'Чёрные');
+    // В дуэли активные доски — дуэльные; в одиночной игре — обычные
+    const inDuel = !!this.netMode;
+    const godGames = inDuel ? (this.duelGames || []) : (this.godGames || []);
+    const phantomGames = inDuel ? (this.duelPhantomGames || []) : (this.phantomGames || []);
+    const mortalGame = inDuel ? this.duelMortalGame : this.mortalGame;
+    for (const gg of godGames) {
+      gg.startTurn = first;
+      gg.engine.turn = first;
+    }
+    for (const pg of phantomGames) {
+      pg.startTurn = first;
+      pg.engine.turn = first;
+    }
+    // Уровень Смертных начинает ПЕРВЫМ — очередь всегда у Смертных
+    if (mortalGame) {
+      mortalGame.startTurn = first;
+      mortalGame.engine.turn = first;
+    }
+    this.addLog('🎲 Авторолл начала: на Уровнях Богов и Кармы первыми ходят ' +
+      nm(first) + ' (бросок кости 1..6, при равенстве переброс).', 'log-rank');
+    this.addLog('⚔️ Первыми ходит Уровень Обычных Смертных — игрок выбирает: ходить или Пасс.', 'log-match');
+  }
+
+  // ----------------------------------------------------------
   // Новая партия (одиночный режим)
   // ----------------------------------------------------------
   newGame() {
@@ -3498,12 +4345,20 @@ class CosmicChess {
     document.getElementById('rules-screen').classList.add('hidden');
     document.getElementById('game-container').classList.remove('hidden');
     this.logs = [];
+    this.stopBotMode();
+    this.passResetAll();
     this.setupGodGames();
     this.setupPhantomGames();
     this.setupMortalGames();
-    this.addLog('Новая космическая партия! 6 Игр Уровня Богов, 6 Фантомных Миров и Уровень Обычных Смертных (72x72). ИИ выключен.', 'log-rank');
+    this.applyStartRolls();
+    this.addLog('Новая космическая партия! 6 Игр Уровня Богов, 6 Фантомных Миров и Уровень Обычных Смертных (72x72). Одиночная игра: ходите обеими сторонами по очереди.', 'log-rank');
     this.verifyGodViceroyBinding();
     this.renderAll();
+    // Игра начинается с Уровня Обычных Смертных — камера к доске 72x72
+    const mortalSection = document.getElementById('mortal-level');
+    if (mortalSection && mortalSection.scrollIntoView) {
+      mortalSection.scrollIntoView({ block: 'start' });
+    }
   }
 }
 

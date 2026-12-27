@@ -498,6 +498,8 @@ class GodGame {
     this.winner = null;
     this.moveCount = 0;
     this.rewarded = false; // итог подводится один раз
+    // Кто ходит первым — решается АВТОРОЛЛОМ (см. startTurnRoll)
+    this.startTurn = null;
     // ИИ ходов: true — партия играет сама; false — партия ждёт ходов
     this.aiEnabled = true;
     // Правило 5 ходов: счётчик ходов в окне и захваты каждой стороны за окно
@@ -777,6 +779,22 @@ function validateGodViceroyCamps(godGames, mortalGame) {
   return { ok: problems.length === 0, problems, stats };
 }
 
+// ------------------------------------------------------------
+// АВТОРОЛЛ НАЧАЛА: кто ходит первым — решается броском кости 1..6.
+// Возвращает 'w' или 'b' (при равенстве переброс — но кость всегда даёт
+// победителя за один бросок, так что цикл короче).
+// ------------------------------------------------------------
+function rollDice() {
+  return 1 + Math.floor(Math.random() * 6);
+}
+
+function startTurnRoll() {
+  // Одна пара бросков: у кого больше — тот и начинает первым
+  let rw = rollDice(), rb = rollDice();
+  while (rw === rb) { rw = rollDice(); rb = rollDice(); }
+  return rw > rb ? 'w' : 'b';
+}
+
 class MortalGame {
   constructor() {
     this.id = 'mortal';
@@ -785,29 +803,40 @@ class MortalGame {
     this.status = 'playing';
     this.winner = null;
     this.moveCount = 0;
+    // Кто ходит первым — решается АВТОРОЛЛОМ (см. startTurnRoll)
+    this.startTurn = null;
     this.setupMortals();
   }
 
   // Расстановка 48 кластеров на доске 72x72: сетка 8 x 6, центр каждого
-  // кластера — король-наместник, вокруг — Ферзь (сверху), Ладья (снизу),
-  // Офицер (слева), Конь (справа), Пешка (по диагонали). Верхние 3 ряда
-  // кластеров — белый лагерь, нижние 3 — чёрный (по 24 наместника).
+  // кластера — король-наместник, свита смотрит на противника: Ферзь —
+  // впереди, Ладья — с тыла, Офицер (слева), Конь (справа), Пешка —
+  // по диагонали впереди. Верхние 3 ряда кластеров — белый лагерь,
+  // нижние 3 — чёрный (по 24 наместника). Пешки идут навстречу друг
+  // другу (flipped=true: белые вниз +1, чёрные вверх -1 — как на
+  // Уровне Фантомных Миров), поэтому свита белого лагеря зеркальна.
   setupMortals() {
     const e = this.engine;
     e.initBoard();
     e.freeForAll = false;
+    e.flipped = true; // белые пешки идут вниз (+1), чёрные вверх (-1)
     e.moveHistory = [];
     e.gameOver = false;
     const cols = MORTAL_GRID_COLS, rows = MORTAL_GRID_ROWS, size = e.size;
-    // Свита наместника: король в центре + 5 фигур вокруг
-    const suite = [
-      { dr: 0, dc: 0, type: 'K' },   // король-наместник
-      { dr: -1, dc: 0, type: 'Q' },  // Ферзь
-      { dr: 1, dc: 0, type: 'R' },   // Ладья
-      { dr: 0, dc: -1, type: 'B' },  // Офицер
-      { dr: 0, dc: 1, type: 'N' },   // Конь
-      { dr: -1, dc: -1, type: 'P' }, // Пешка
-    ];
+    // Свита наместника: король в центре + 5 фигур вокруг. Знак dr у
+    // белого лагеря зеркален чёрному — чтобы Ферзь и Пешка стояли со
+    // стороны противника (иначе пешки упираются в своих же и стоят).
+    const suiteFor = (color) => {
+      const f = (color === 'w') ? 1 : -1; // направление «вперёд» к противнику
+      return [
+        { dr: 0, dc: 0, type: 'K' },          // король-наместник
+        { dr: f, dc: 0, type: 'Q' },          // Ферзь — впереди
+        { dr: -f, dc: 0, type: 'R' },         // Ладья — с тыла
+        { dr: 0, dc: -1, type: 'B' },         // Офицер (слева)
+        { dr: 0, dc: 1, type: 'N' },          // Конь (справа)
+        { dr: f, dc: -1, type: 'P' },         // Пешка — по диагонали впереди
+      ];
+    };
     // Связь Бог↔Наместник: кластер idx обслуживает Бога GOD_LIST[idx].
     let idx = 0;
     for (let cr = 0; cr < rows; cr++) {
@@ -817,7 +846,7 @@ class MortalGame {
         const centerC = Math.floor((cc + 0.5) * size / cols);
         const owner = 'V' + idx; // наместник (ядро кластера, Linked к Богу)
         const godId = (GOD_LIST[idx] ? GOD_LIST[idx].id : null); // привязанный Бог
-        for (const s of suite) {
+        for (const s of suiteFor(color)) {
           const r = centerR + s.dr, c = centerC + s.dc;
           if (e.inBounds(r, c)) {
             e.setPiece(r, c, {
@@ -935,6 +964,8 @@ class PhantomGame {
     this.status = 'playing';
     this.winner = null;
     this.moveCount = 0;
+    // Кто ходит первым — решается АВТОРОЛЛОМ (см. startTurnRoll)
+    this.startTurn = null;
     this.setupPhantom();
   }
 
