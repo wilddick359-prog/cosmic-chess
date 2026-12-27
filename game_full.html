@@ -4312,12 +4312,16 @@ class CosmicChess {
     if (moved) this.renderAll();
   }
 
-  // Ход бота на Уровне Смертных (+ цепочка: каждые 36 ходов → Карма)
+  // Ход бота на Уровне Смертных (+ цепочки: срубленный наместник →
+  // падает его Бог; каждые 36 ходов → Карма)
   botMortalMove(mg) {
     const e = mg.engine;
     const mv = new ChessAI(e).getBestMove(this.botSide());
     if (!mv) return false;
-    mg.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
+    const res = mg.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
+    if (res && res.captured && res.captured.type === 'K' && res.captured.godId) {
+      this.onViceroyCaptured(res.captured.owner);
+    }
     if (mg.status === 'playing' && mg.moveCount > 0 && mg.moveCount % 36 === 0) this.triggerPhantomPhase();
     return true;
   }
@@ -4770,6 +4774,36 @@ class CosmicChess {
   }
 
   // ----------------------------------------------------------
+  // Убрать фигуру Бога с доски Уровня Богов (в дуэли — доска дуэли)
+  // и зафиксировать итог партии. Возвращает true, если Бог найден
+  // и снят. Общий шаг для всех путей падения Бога (Карма снесена,
+  // захват Бога, срублен наместник).
+  // ----------------------------------------------------------
+  removeGodPiece(godId, gameNum) {
+    const gg = (this.netMode ? this.duelGames : this.godGames)[gameNum - 1];
+    if (!gg || gg.status !== 'playing') return false;
+    const e = gg.engine;
+    let removed = false;
+    for (let r = 0; r < e.size && !removed; r++)
+      for (let c = 0; c < e.size && !removed; c++) {
+        const p = e.getPiece(r, c);
+        if (p && p.godId === godId) {
+          e.setPiece(r, c, null);
+          removed = true;
+          this.addLog('[Игра ' + gameNum + '] Бог «' + godLabel(godId) + '» удалён с доски Уровня Богов!', 'log-capture');
+        }
+      }
+    if (removed) {
+      gg.checkWinner();
+      if (gg.status === 'finished') {
+        const winName = gg.winner === 'w' ? 'белые' : 'чёрные';
+        this.addLog('[Игра ' + gameNum + '] партия завершена! Победа: ' + winName, 'log-rank');
+      }
+    }
+    return removed;
+  }
+
+  // ----------------------------------------------------------
   // Карма снесена: Бог падает → наместник падает → свита понижается.
   // godId — id павшего Бога, gameNum — номер Фантомного мира.
   // ----------------------------------------------------------
@@ -4779,27 +4813,7 @@ class CosmicChess {
     this.addLog('⚡ Карма Бога «' + godLabel(godId) + '» снесена полностью! Бог падает!', 'log-rank');
 
     // 1. Убираем фигуру Бога с доски Уровня Богов (в дуэли — доска дуэли)
-    const gg = (this.netMode ? this.duelGames : this.godGames)[gameNum - 1];
-    if (gg && gg.status === 'playing') {
-      const e = gg.engine;
-      let removed = false;
-      for (let r = 0; r < e.size && !removed; r++)
-        for (let c = 0; c < e.size && !removed; c++) {
-          const p = e.getPiece(r, c);
-          if (p && p.godId === godId) {
-            e.setPiece(r, c, null);
-            removed = true;
-            this.addLog('[Игра ' + gameNum + '] Бог «' + godLabel(godId) + '» удалён с доски Уровня Богов!', 'log-capture');
-          }
-        }
-      if (removed) {
-        gg.checkWinner();
-        if (gg.status === 'finished') {
-          const winName = gg.winner === 'w' ? 'белые' : 'чёрные';
-          this.addLog('[Игра ' + gameNum + '] партия завершена! Победа: ' + winName, 'log-rank');
-        }
-      }
-    }
+    this.removeGodPiece(godId, gameNum);
 
     // 2. Убираем наместника (короля) с доски Уровня Смертных + понижаем свиту
     this.fallViceroy(godId);
@@ -4863,6 +4877,43 @@ class CosmicChess {
       this.addLog('[Фантомный мир ' + gameNum + '] Бог «' + godLabel(godId) + '» пал — его карта (' + removed + ' фигур) убрана с доски!', 'log-capture');
       // Вдруг снятие кармы истребило лагерь на доске — фиксируем победу
       pg.checkPhantomWinner();
+    }
+  }
+
+  // ----------------------------------------------------------
+  // ОБРАТНАЯ ЦЕПОЧКА: наместник (король кластера) срубочен на Уровне
+  // Смертных → его Бог лишается Божественного Покровительства и ПАДАЕТ:
+  //   • фигура Бога убирается с доски Уровня Богов;
+  //   • его карта (4 фигуры) убирается с доски соответствующего
+  //     Фантомного мира.
+  // Свиту при этом НЕ понижаем — она уже понижена в MortalGame.makeMove
+  // (tamestnik пал → demoteCluster). Вызывается со всех мест хода на
+  // доске Смертных: клик игрока, боты, дуэли (намерения и симулятор).
+  // ----------------------------------------------------------
+  onViceroyCaptured(vicOwner) {
+    const binding = buildGodViceroyBinding();
+    const godId = binding.vicToGod[vicOwner];
+    if (!godId) return;
+    this.addLog('👑 Наместник ' + vicLabel(vicOwner) + ' срублен! Бог «' + godLabel(godId) +
+      '» лишается Покровительства и падает!', 'log-rank');
+
+    // 1. Бог убирается с доски Уровня Богов
+    const god = GOD_BY_ID[godId];
+    const gameNum = god ? god.game : null;
+    if (gameNum) this.removeGodPiece(godId, gameNum);
+
+    // 2. Его карта убирается с доски соответствующего Фантомного мира
+    if (gameNum) {
+      const games = this.netMode ? this.duelPhantomGames : this.phantomGames;
+      const pg = games && games[gameNum - 1];
+      if (pg && pg.status === 'playing') {
+        const removed = pg.removeKarma(godId);
+        if (removed > 0) {
+          this.addLog('[Фантомный мир ' + gameNum + '] Бог «' + godLabel(godId) +
+            '» пал — его карта (' + removed + ' фигур) убрана с доски!', 'log-capture');
+          pg.checkPhantomWinner();
+        }
+      }
     }
   }
 
@@ -5196,6 +5247,10 @@ class CosmicChess {
             const names = res.demoted.map(d => PIECES[d.from].name + '→' + PIECES[d.to].name).join(', ');
             const godName = res.captured && res.captured.godId ? godLabel(res.captured.godId) : 'наместник';
             this.addLog('[Смертные] пал наместник Бога «' + godName + '»! Свита лишена благословения и понижена: ' + names, 'log-rank');
+          }
+          // Срублен наместник → его Бог лишается Покровительства и падает
+          if (res.captured && res.captured.type === 'K' && res.captured.godId) {
+            this.onViceroyCaptured(res.captured.owner);
           }
           if (mg.status === 'finished') {
             const winName = mg.winner === 'w' ? 'белые' : 'чёрные';
@@ -5732,6 +5787,10 @@ class CosmicChess {
     if (res.demoted && res.demoted.length) {
       const names = res.demoted.map(d => PIECES[d.from].name + '→' + PIECES[d.to].name).join(', ');
       this.addLog('[Смертные] пал наместник! Свита лишена благословения и понижена: ' + names, 'log-rank');
+    }
+    // Срублен наместник → его Бог лишается Покровительства и падает
+    if (res.captured && res.captured.type === 'K' && res.captured.godId) {
+      this.onViceroyCaptured(res.captured.owner);
     }
     if (mg.status === 'finished') {
       const winName = mg.winner === 'w' ? 'белые' : 'чёрные';
@@ -6543,6 +6602,10 @@ class CosmicChess {
       if (!res) return false;
       if (this.netMode === 'sim') this.afterMortalMove(g, res);
       else {
+        // Срублен наместник → его Бог лишается Покровительства и падает
+        if (res.captured && res.captured.type === 'K' && res.captured.godId) {
+          this.onViceroyCaptured(res.captured.owner);
+        }
         if (g.status === 'finished') this.addLog('[Смертные] партия завершена!', 'log-rank');
         if (g.status === 'playing' && g.moveCount > 0 && g.moveCount % 36 === 0) this.triggerPhantomPhase();
       }

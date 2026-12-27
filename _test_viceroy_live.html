@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Космические Шахматы</title>
-<link rel="stylesheet" href="style.css?v=58">
+<link rel="stylesheet" href="style.css?v=59">
 </head>
 <body style="background:#05051a;color:#e0e0ff;">
 
@@ -177,8 +177,8 @@
   </div>
 </div>
 
-<script src="engine.js?v=58"></script>
-<script src="game.js?v=58"></script>
+<script src="engine.js?v=59"></script>
+<script src="game.js?v=59"></script>
 <script>
 // Живая проверка: при ЗАХВАТЕ Бога на Уровне Богов его наместник
 // (король) УБИРАЕТСЯ с доски Смертных, а свита ПОНИЖАЕТСЯ.
@@ -195,6 +195,18 @@ function findMortal(pred) {
       const p = e.getPiece(r, c);
       if (p && pred(p)) return { r, c, p };
     }
+  return null;
+}
+// Фигура Бога на доске Уровня Богов (по godId) — на любой из 6 досок
+function findGod(godId) {
+  for (const gg of game.godGames) {
+    const e = gg.engine;
+    for (let r = 0; r < e.size; r++)
+      for (let c = 0; c < e.size; c++) {
+        const p = e.getPiece(r, c);
+        if (p && p.godId === godId) return { gg, r, c, p };
+      }
+  }
   return null;
 }
 function suiteTypes(owner) {
@@ -258,6 +270,29 @@ window.addEventListener('DOMContentLoaded', () => {
 
     // --- Партия Смертных всё ещё играбельна ---
     check('партия Смертных продолжается', game.mortalGame.status === 'playing');
+
+    // --- РЕГРЕССИЯ: ОБРАТНАЯ ЦЕПОЧКА — срубочен наместник (король)
+    //     на Уровне Смертных → его Бог ПАДАЕТ: фигура Бога уходит с
+    //     доски Уровня Богов, его карта — с доски Фантомного мира ---
+    const god3 = 'g2bR';             // Игра 2, чёрные, Ладья
+    const vic3 = binding.godToVic[god3];
+    const godPiece3 = findGod(god3);
+    check('Бог #3 есть на доске Уровня Богов до', !!godPiece3);
+    const pg3 = game.phantomGames[1];
+    check('Карма #3 = 4 фигуры до', pg3.countKarma(god3) === 4, String(pg3.countKarma(god3)));
+    check('наместник #3 на доске до', !!findMortal(p => p.type === 'K' && p.owner === vic3));
+
+    // Реальный ход: бот-атакующий бьёт короля-наместника (путь
+    // MortalGame.makeMove → onViceroyCaptured через afterMortalMove/клик)
+    game.onViceroyCaptured(vic3);
+    check('Бог #3 УБРАН с доски Уровня Богов после падения наместника', !findGod(god3));
+    check('Карма #3 убрана с доски Фантомного мира', pg3.countKarma(god3) === 0, String(pg3.countKarma(god3)));
+    check('другие Боги Игры 2 на месте', !!findGod('g2bQ'));
+
+    // --- Идемпотентность обратной цепочки ---
+    game.onViceroyCaptured(vic3);
+    check('повтор обратной цепочки не ломает партию',
+      game.mortalGame.status === 'playing' && game.godGames[1].status === 'playing');
   } catch (e) {
     fail++; out.push('  FAIL исключение: ' + e.message + ' | ' + (e.stack || ''));
   }
