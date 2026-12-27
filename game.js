@@ -146,12 +146,17 @@ class NetClient {
     // Связь «команда Смертных ↔ лобби Богов» (Вариант 2 — только король)
     this._mortalLinkPickerOpen = false;  // раскрыт ли выбор лобби у капитана
     this._godLobbiesCache = null;        // кэш списка лобби для выбора
+    // Связь «команда Фантомных Миров ↔ лобби Богов» (зеркало связи Смертных)
+    this._phantomLinkPickerOpen = false;
+    this._phantomLinkSig = null;         // сигнатура для перерисовки связи в лобби
     this.duelId = null;
     this.role = null;          // 'sim' (хозяин-симулятор) | 'player'
     this.mySide = null;        // 'host' | 'guest' — сторона дуэли (от сервера)
     this.version = -1;
     this.duelActive = false;
     this.mortalDuel = false;   // текущий игрок — смертный гость в дуэли
+    this.phantomDuel = false;  // текущий игрок — член команды Фантомных в дуэли
+    this.campDuel = false;     // дуэль лагерёв: 3 уровня (Боги+Карма+Смертные)
     this.duelGuestIsMortal = false;  // гость дуэли — команда Смертных (короли)
     this.hostOnline = false;
     this.slotsView = null;     // { host: [...], guest: [...] }
@@ -401,7 +406,14 @@ class NetClient {
       if (this.phantomTeam) {
         const mine = this.phantomTeamsCache.find(t => t.code === this.phantomTeam.code);
         sig = 'room:' + this.phantomTeam.code + ':' + this.phantomTeam.slot + ':' +
-          (mine ? (mine.slots || []).map((s, i) => s.kind === 'human' ? 'h' + i : (s.kind === 'bot' ? 'b' + i : '')).join(',') : 'gone');
+          (mine ? (mine.slots || []).map((s, i) => s.kind === 'human' ? 'h' + i : (s.kind === 'bot' ? 'b' + i : '')).join(',') : 'gone') +
+          ':' + (mine && mine.duel ? mine.duel : '');
+        // Дуэль началась — все члены команды, кроме уже находящегося в дуэли,
+        // заходят в неё автоматически (зеркало refreshMortalList)
+        if (mine && mine.duel && !this.duelActive) {
+          this.enterPhantomDuel(mine.duel);
+          return;
+        }
       } else {
         sig = 'list:' + this.phantomTeamsCache.map(t => t.code + ':' + t.camp + ':' + t.captain + ':' + t.humans + ':' + (t.bots || 0)).join('|') +
           ':camp:' + this.phantomTeamCamp;
@@ -534,6 +546,64 @@ class NetClient {
     head.textContent = (camp === 'b' ? 'КОМАНДА ЧЁРНЫХ' : 'КОМАНДА БЕЛЫХ') +
       ' · ' + team.code + ' · людей: ' + team.humans + '/96 · ботов: ' + (team.bots || 0);
     el.appendChild(head);
+    // ---- Связь с лобби Богов (только капитан): заявка → ответ хозяина ----
+    if (t.slot === 0) {
+      const link = document.createElement('div');
+      link.className = 'mortal-link';
+      if (team.godLink) {
+        const span = document.createElement('span');
+        span.innerHTML = '🔗 Лобби Богов: <b>' + team.godLink.code + '</b> · хозяин: ' +
+          (team.godLink.host || '?');
+        const btn = document.createElement('button');
+        btn.className = 'mortal-ctl';
+        btn.textContent = 'Отключиться';
+        btn.addEventListener('click', () => this.phantomUnlink());
+        link.appendChild(span);
+        link.appendChild(btn);
+      } else if (team.pendingTo) {
+        const span = document.createElement('span');
+        span.innerHTML = '⏳ Заявка в лобби <b>' + team.pendingTo + '</b> — ждём ответа хозяина';
+        const btn = document.createElement('button');
+        btn.className = 'mortal-ctl';
+        btn.textContent = 'Отменить заявку';
+        btn.addEventListener('click', () => this.phantomCancelLink());
+        link.appendChild(span);
+        link.appendChild(btn);
+      } else {
+        const btn = document.createElement('button');
+        btn.className = 'menu-btn';
+        btn.textContent = 'Подключиться к лобби Богов';
+        btn.addEventListener('click', () => this.togglePhantomLinkPicker());
+        link.appendChild(btn);
+        if (this._phantomLinkPickerOpen) {
+          const picker = document.createElement('div');
+          picker.id = 'phantom-link-picker';
+          const list = this._godLobbiesCache;
+          if (!list) {
+            picker.innerHTML = '<div class="net-empty">Загрузка…</div>';
+          } else if (!list.length) {
+            picker.innerHTML = '<div class="net-empty">Открытых лобби Богов нет.</div>';
+          } else {
+            for (const l of list) {
+              const item = document.createElement('div');
+              item.className = 'net-lobby-item';
+              item.innerHTML =
+                '<span class="lobby-code">' + l.code + '</span>' +
+                '<span class="lobby-host">' + (l.host || '?') + '</span>' +
+                '<span class="lobby-meta">людей: ' + l.humans + '/24 · ботов: ' + l.bots + '</span>';
+              const b = document.createElement('button');
+              b.className = 'mortal-ctl';
+              b.textContent = 'Подать заявку';
+              b.addEventListener('click', () => this.phantomLinkTo(l.code));
+              item.appendChild(b);
+              picker.appendChild(item);
+            }
+          }
+          link.appendChild(picker);
+        }
+      }
+      el.appendChild(link);
+    }
     // «Добавить ботов в пустые слоты» — как на Уровне Богов, только капитан
     if (t.slot === 0) {
       const botsBtn = document.createElement('button');
@@ -640,6 +710,72 @@ class NetClient {
     } catch (e) {}
   }
 
+  // ---------------- Связь «команда Фантомных Миров ↔ лобби Богов» ----------------
+  // Зеркало связи Смертных: капитан команды Фантомных выбирает лобби и
+  // отправляет заявку, хозяин лобби принимает или отклоняет.
+
+  // Раскрыть/скрыть список лобби для выбора (только капитан, без связи)
+  async togglePhantomLinkPicker() {
+    this._phantomLinkPickerOpen = !this._phantomLinkPickerOpen;
+    if (this._phantomLinkPickerOpen && !this._godLobbiesCache) {
+      try {
+        const d = await this.api('/api/lobbies');
+        // Лобби, уже привязанное к команде Фантомных, не предлагаем
+        this._godLobbiesCache = (d.lobbies || []).filter(l => !l.phantomLink);
+      } catch (e) { this._godLobbiesCache = []; }
+    }
+    this.renderPhantomTeamRoom();
+  }
+
+  // Отправить заявку на подключение к лобби Богов
+  async phantomLinkTo(target) {
+    const t = this.phantomTeam;
+    if (!t) return;
+    try {
+      await this.api('/api/phantom/link', { code: t.code, token: t.token, target });
+      this._phantomLinkPickerOpen = false;
+      this.setNetError('');
+      this.refreshPhantomList();
+    } catch (e) { this.setNetError(e.message); }
+  }
+
+  // Отозвать заявку (пока хозяин лобби не ответил)
+  async phantomCancelLink() {
+    const t = this.phantomTeam;
+    if (!t) return;
+    try {
+      await this.api('/api/phantom/link/cancel', { code: t.code, token: t.token });
+      this.refreshPhantomList();
+    } catch (e) { this.setNetError(e.message); }
+  }
+
+  // Капитан отключает команду от лобби Богов
+  async phantomUnlink() {
+    const t = this.phantomTeam;
+    if (!t) return;
+    try {
+      await this.api('/api/phantom/link/unlink', { code: t.code, token: t.token });
+      this.refreshPhantomList();
+    } catch (e) { this.setNetError(e.message); }
+  }
+
+  // Хозяин лобби Богов: принять или отклонить заявку команды Фантомных
+  async phantomRespond(reqCode, accept) {
+    try {
+      await this.api('/api/phantom/link/respond',
+        { code: this.lobbyCode, token: this.lobbyToken, request: reqCode, accept });
+      this.roomTick();
+    } catch (e) { /* лобби могло исчезнуть — следующий тик обновит комнату */ }
+  }
+
+  // Хозяин лобби Богов: отключить привязанную команду Фантомных
+  async godUnlinkPhantom() {
+    try {
+      await this.api('/api/phantom/link/unlink', { code: this.lobbyCode, token: this.lobbyToken });
+      this.roomTick();
+    } catch (e) {}
+  }
+
   // ---------------- Боевой вызов «лобби Богов → команда Смертных» ----------------
   // Хозяин лобби приглашает привязанную команду в игру; капитан принимает
   // или отклоняет. Принятый вызов создаёт дуэль: лобби (чёрные) против
@@ -678,6 +814,9 @@ class NetClient {
     if (this.mortalDuel && this.mortalTeam) {
       return { token: this.mortalTeam.token, code: this.mortalTeam.code, slot: this.mortalTeam.slot };
     }
+    if (this.phantomDuel && this.phantomTeam) {
+      return { token: this.phantomTeam.token, code: this.phantomTeam.code, slot: this.phantomTeam.slot };
+    }
     return { token: this.lobbyToken, code: this.lobbyCode, slot: this.lobbySlot };
   }
 
@@ -699,6 +838,27 @@ class NetClient {
     this.startDuelLoop();
   }
 
+  // Член команды Фантомных Миров входит в дуэль лагерёв. Сторона ('host' /
+  // 'guest') придёт из опроса — она зависит от того, к какому лобби привязана
+  // команда (чёрный лагерь хозяина или белый лагерь гостя).
+  enterPhantomDuel(duelId) {
+    const t = this.phantomTeam;
+    if (!t) return;
+    this.stopPhantomList();
+    this.duelId = duelId;
+    this.duelActive = true;
+    this.role = 'player';
+    this.mySide = null;          // определится первым опросом (d.side)
+    this.phantomDuel = true;
+    this.mortalDuel = false;
+    this.version = -1;
+    this.slotsView = null;
+    this.hostOnline = true;
+    document.getElementById('net-lobby').classList.add('hidden');
+    this.game.enterDuel('player');
+    this.startDuelLoop();
+  }
+
   // Вернуться из дуэли в команду Смертных (дуэль закончилась или исчезла)
   exitMortalDuel() {
     this._stopped = true;
@@ -707,6 +867,8 @@ class NetClient {
     if (this._pushTimer) { clearTimeout(this._pushTimer); this._pushTimer = null; }
     if (this._botTimer) { clearInterval(this._botTimer); this._botTimer = null; }
     this.mortalDuel = false;
+    this.phantomDuel = false;
+    this.campDuel = false;
     this.duelActive = false;
     this.duelId = null;
     this.role = null;
@@ -714,12 +876,20 @@ class NetClient {
     this.version = -1;
     this.game.netMode = null;
     this.game.duelGames = null;
+    this.game.duelPhantomGames = null;
+    this.game.duelMortalGame = null;
     this.game.selected = null;
     this.game.legalMoves = [];
+    this.game.phantomSelected = null;
+    this.game.phantomLegalMoves = [];
+    this.game.mortalSelected = null;
+    this.game.mortalLegalMoves = [];
     document.getElementById('game-container').classList.add('hidden');
     document.getElementById('net-lobby').classList.remove('hidden');
     this._mortalPanelSig = null;
+    this._phantomPanelSig = null;
     if (this.mortalTeam) this.startMortalList();
+    if (this.phantomTeam) this.startPhantomList();
   }
 
   renderMortalTeamRoom() {
@@ -1113,6 +1283,53 @@ class NetClient {
         }
       }
     }
+    // ---- Связь с командой Фантомных Миров (только хозяин лобби) ----
+    const plinkEl = document.getElementById('net-phantom-link');
+    if (plinkEl) {
+      const _pl = l.phantomLink;
+      const plSig = this.lobbyCode + ':' + this.lobbySlot + '::' +
+        (l.phantomLinkRequests || []).map(r => r.code + ':' + r.camp + ':' + r.captain).join('|') + '::' +
+        (_pl ? (_pl.code + ':' + _pl.camp + ':' + _pl.captain + ':' + (_pl.humans || 0)) : '') +
+        '::duel:' + (l.duel || '');
+      if (this._phantomLinkSig !== plSig) {
+        this._phantomLinkSig = plSig;
+        plinkEl.innerHTML = '';
+        if (this.lobbySlot === 0) {
+          for (const r of (l.phantomLinkRequests || [])) {
+            const item = document.createElement('div');
+            item.className = 'net-link-item';
+            item.innerHTML =
+              '<span>Заявка: команда Фантомных Миров <b>' + r.code + '</b> · ' +
+              (r.camp === 'b' ? '♚ Чёрные' : '♔ Белые') + ' · капитан ' + (r.captain || '?') + '</span>';
+            const ok = document.createElement('button');
+            ok.className = 'mortal-ctl';
+            ok.textContent = 'Принять';
+            ok.addEventListener('click', () => this.phantomRespond(r.code, true));
+            const no = document.createElement('button');
+            no.className = 'mortal-ctl';
+            no.textContent = 'Отклонить';
+            no.addEventListener('click', () => this.phantomRespond(r.code, false));
+            item.appendChild(ok);
+            item.appendChild(no);
+            plinkEl.appendChild(item);
+          }
+          if (_pl) {
+            const item = document.createElement('div');
+            item.className = 'net-link-item linked';
+            item.innerHTML =
+              '<span>🔗 Команда Фантомных Миров <b>' + _pl.code + '</b> · ' +
+              (_pl.camp === 'b' ? '♚ Чёрные' : '♔ Белые') + ' · капитан ' + (_pl.captain || '?') +
+              ' · людей: ' + (_pl.humans || 0) + '/96</span>';
+            const off = document.createElement('button');
+            off.className = 'mortal-ctl';
+            off.textContent = 'Отключить';
+            off.addEventListener('click', () => this.godUnlinkPhantom());
+            item.appendChild(off);
+            plinkEl.appendChild(item);
+          }
+        }
+      }
+    }
     const humans = (l.slots || []).filter(s => s.kind === 'human').length;
     const status = document.getElementById('net-room-status');
     if (status) {
@@ -1216,6 +1433,12 @@ class NetClient {
         this.shortPoll = !!d.shortPoll;
         this.slotsView = d.slots;
         if (typeof d.version === 'number') this.version = d.version;
+        // Дуэль лагерёв: определяется привязанными командами (links сервера).
+        // При переходе в режим лагерёв — сразу пушним полный снимок v2.
+        const lk = (d.slots && d.slots.links) || {};
+        const wasCamp = this.campDuel;
+        this.campDuel = !!(lk.hostMortal || lk.hostPhantom || lk.guestMortal || lk.guestPhantom);
+        if (this.campDuel && !wasCamp) this.schedulePush();
         let applied = false;
         for (const it of (d.intents || [])) {
           if (this.game.applyDuelIntent(it.side, it.slot, it.intent)) applied = true;
@@ -1239,6 +1462,9 @@ class NetClient {
         this.slotsView = d.slots;
         this.hostOnline = d.hostOnline;
         if (d.side) this.mySide = d.side; // сторона дуэли: host (чёрные) | guest (белые)
+        // Дуэль лагерёв: определяется привязанными командами (links сервера)
+        const lk = (d.slots && d.slots.links) || {};
+        this.campDuel = !!(lk.hostMortal || lk.hostPhantom || lk.guestMortal || lk.guestPhantom);
         if (d.state) {
           this.version = d.version;
           this.game.applySnapshot(d.state);
@@ -1246,15 +1472,26 @@ class NetClient {
         this.game.renderAll();
       } catch (e) {
         if (this._stopped || (this._pollAbort && this._pollAbort.signal.aborted)) return;
-        // Дуэль исчезла (команда/лобби удалены) — смертный гость возвращается в команду
-        if (this.mortalDuel && /Дуэль не найдена/.test(e.message || '')) { this.exitMortalDuel(); return; }
+        // Дуэль исчезла (команда/лобби удалены) — гость возвращается в команду
+        if ((this.mortalDuel || this.phantomDuel) && /Дуэль не найдена/.test(e.message || '')) { this.exitMortalDuel(); return; }
       }
       await new Promise(r => setTimeout(r, this.shortPoll ? 500 : 1200));
     }
   }
 
   sendIntent(intent) {
-    const c = this._duelCreds();
+    // Учётные данные выбираются по УРОВНЮ намерения: Карма → команда
+    // Фантомных, Смертные → команда Смертных, Боги → лобби (в режиме А —
+    // король-наместник). Сервер авторизует слот по коду+токену соответствующей сущности.
+    const level = (intent && intent.level) || 'god';
+    let c;
+    if (level === 'phantom' && this.phantomTeam) {
+      c = { token: this.phantomTeam.token, code: this.phantomTeam.code, slot: this.phantomTeam.slot };
+    } else if (level === 'mortal' && this.mortalTeam) {
+      c = { token: this.mortalTeam.token, code: this.mortalTeam.code, slot: this.mortalTeam.slot };
+    } else {
+      c = this._duelCreds();
+    }
     this.api('/api/duel/intent', {
       duel: this.duelId, token: c.token, code: c.code,
       slot: c.slot, intent,
@@ -1300,7 +1537,8 @@ class NetClient {
       } catch (e) {}
     }
     // Выйти из команды Фантомных Миров (если состояли) — отдельный API.
-    if (this.phantomTeam) {
+    // Исключение: член команды в дуэли лагерёв — команда переживает дуэль.
+    if (this.phantomTeam && !this.phantomDuel) {
       const pt = this.phantomTeam;
       this.phantomTeam = null;
       try {
@@ -1328,6 +1566,8 @@ class NetClient {
     this.duelId = null;
     this.duelActive = false;
     this.mortalDuel = false;
+    this.phantomDuel = false;
+    this.campDuel = false;
     this.duelGuestIsMortal = false;
     this.role = null;
     this.mySide = null;
@@ -1344,7 +1584,9 @@ class CosmicChess {
     this.phantomGames = [];  // 6 игр Уровня Фантомных Миров (Карма)
     this.mortalGame = null;  // единая игра Уровня Обычных Смертных (72x72)
     this.mortalZoom = 1;     // зум камеры Уровня Смертных (1 = 100%)
-    this.duelGames = null;   // доски дуэли (6), создаются в enterDuel
+    this.duelGames = null;   // доски дуэли Уровня Богов (6), создаются в enterDuel
+    this.duelPhantomGames = null; // доски дуэли Кармы (6) — только в дуэли лагерёв
+    this.duelMortalGame = null;   // доска дуэли Смертных (72x72) — только в дуэли лагерёв
     this.duelOver = null;    // 'host' | 'guest' | null
     this.selected = null;
     this.legalMoves = [];
@@ -1559,7 +1801,7 @@ class CosmicChess {
     document.getElementById('btn-menu').addEventListener('click', () => this.showMainMenu());
     document.getElementById('btn-new').addEventListener('click', () => this.newGame());
     document.getElementById('btn-back-team').addEventListener('click', () => {
-      if (this.net && this.net.mortalDuel) this.net.exitMortalDuel();
+      if (this.net && (this.net.mortalDuel || this.net.phantomDuel)) this.net.exitMortalDuel();
     });
     document.getElementById('menu-classic').addEventListener('click', () => this.startFromMenu());
     document.getElementById('menu-network').addEventListener('click', () => this.net.openLobby());
@@ -1643,8 +1885,11 @@ class CosmicChess {
   karmaCounts() {
     const map = {};
     if (typeof GOD_LIST !== 'undefined') for (const g of GOD_LIST) map[g.id] = 0;
-    if (!this.phantomGames) return map;
-    for (const pg of this.phantomGames) {
+    // В дуэли лагерёв Карма считается с синхронизированных дуэльных досок,
+    // иначе — с одиночных
+    const games = (this.netMode && this.net && this.net.campDuel) ? this.duelPhantomGames : this.phantomGames;
+    if (!games) return map;
+    for (const pg of games) {
       if (!pg) continue;
       const e = pg.engine;
       for (let r = 0; r < e.size; r++)
@@ -1668,12 +1913,13 @@ class CosmicChess {
   // Класс подсветки для КОНКРЕТНОЙ фигуры (null — без подсветки).
   // Правило видимости: цепочку видят те, кто к ней привязан — Бог,
   // Карма и 6 фигур смертного кластера. В одиночной игре весь космос
-  // ведёт один игрок, значит видны все цепочки. В дуэли же доски
-  // Фантомных Миров и Смертных не синхронизируются (передаётся только
-  // уровень Богов), поэтому числа Карм гостю неизвестны — там подсветка
-  // не рисуется, чтобы не показывать выдуманные цифры.
+  // ведёт один игрок, значит видны все цепочки. В дуэли лагерёв доски
+  // Кармы и Смертных синхронизируются — цепочки видны. В режиме А
+  // (лобби Богов против команды Смертных) доска Кармы не передаётся,
+  // поэтому числа Карм неизвестны — подсветка не рисуется.
   karmaClassForPiece(piece) {
-    if (!piece || !piece.godId || this.netMode) return null;
+    if (!piece || !piece.godId) return null;
+    if (this.netMode && !(this.net && this.net.campDuel)) return null;
     const kc = this._karmaCounts || (this._karmaCounts = this.karmaCounts());
     return this.karmaClassFor(kc[piece.godId] || 0);
   }
@@ -1800,15 +2046,19 @@ class CosmicChess {
     const section = document.getElementById('phantom-level');
     const container = document.getElementById('phantom-games-container');
     if (!container) return;
-    if (this.netMode) {
+    // Сетевой режим: доски Кармы показываем только в дуэли лагерёв (они
+    // синхронизируются снимком); в режиме А уровень Кармы скрыт.
+    const duel = this.netMode && this.net && this.net.campDuel && this.duelPhantomGames;
+    if (this.netMode && !duel) {
       if (section) section.classList.add('hidden');
       return;
     }
     if (section) section.classList.remove('hidden');
 
-    const games = this.phantomGames;
+    const games = duel ? this.duelPhantomGames : this.phantomGames;
     if (!games || !games.length) { container.innerHTML = ''; this._phantomEls = null; return; }
     this._karmaCounts = this.karmaCounts();
+    if (duel) this.validatePhantomSelection();
 
     // Доски создаются один раз
     if (!this._phantomEls || this._phantomEls.length !== games.length) {
@@ -1874,6 +2124,18 @@ class CosmicChess {
           cell.textContent = text;
           cell.style.color = color;
           cell.style.textShadow = color ? '0 0 8px ' + color : '';
+          if (duel) {
+            // Ходить можно только своей фигурой (ctl), когда очередь её лагеря
+            const mine = piece && (piece.ctl || piece.owner) === this.myDuelOwner('phantom') &&
+              pg.status === 'playing' && e.turn === piece.color;
+            if (mine || lm) {
+              cell.setAttribute('role', 'button');
+              cell.setAttribute('tabindex', '0');
+            } else {
+              cell.removeAttribute('role');
+              cell.removeAttribute('tabindex');
+            }
+          }
         }
       }
       const b = e.countPieces('b');
@@ -1882,6 +2144,11 @@ class CosmicChess {
         const winName = pg.winner === 'w' ? 'белые' : 'чёрные';
         el.status.textContent = 'Завершена · победа: ' + winName + ' · Чёрные ' + b + ' — Белые ' + w;
         el.status.style.color = '#ffd700';
+      } else if (duel) {
+        const mineTurn = e.turn === this.myDuelColor();
+        el.status.textContent = 'Ход ' + pg.moveCount + ' · ходят ' + (e.turn === 'w' ? 'белые' : 'чёрные') +
+          (mineTurn ? ' (ваш лагерь)' : ' (соперник)') + ' · Чёрные ' + b + ' — Белые ' + w;
+        el.status.style.color = mineTurn ? '#00ff88' : '';
       } else {
         el.status.textContent = 'Ход ' + pg.moveCount + ' · Чёрные ' + b + ' — Белые ' + w +
           ' · ходят ' + (e.turn === 'w' ? 'белые' : 'чёрные') +
@@ -1897,7 +2164,38 @@ class CosmicChess {
   // свита понижается.
   // ----------------------------------------------------------
   onPhantomCellClick(gi, row, col) {
-    if (this.netMode || !this.phantomGames) return;
+    // Дуэль лагерёв: ход шлётся намерением симулятору (уровень 'phantom')
+    if (this.netMode) {
+      if (this.duelOver || !this.duelPhantomGames) return;
+      const dpg = this.duelPhantomGames[gi];
+      if (!dpg || dpg.status !== 'playing') {
+        this.phantomSelected = null; this.phantomLegalMoves = [];
+        this.renderPhantom(); return;
+      }
+      const de = dpg.engine;
+      const myOwner = this.myDuelOwner('phantom');
+      const dp = de.getPiece(row, col);
+      if (this.phantomSelected && this.phantomSelected.game === gi) {
+        const move = this.phantomLegalMoves.find(m => m.row === row && m.col === col);
+        if (move) {
+          this.net.sendIntent({ level: 'phantom', fromRow: this.phantomSelected.row, fromCol: this.phantomSelected.col, toRow: row, toCol: col });
+          this.phantomSelected = null; this.phantomLegalMoves = [];
+          this.renderPhantom();
+          return;
+        }
+      }
+      // Ходить можно только своей фигурой (ctl) и только в очередь её лагеря
+      if (dp && (dp.ctl || dp.owner) === myOwner && de.turn === dp.color) {
+        this.phantomSelected = { game: gi, row, col };
+        this.phantomLegalMoves = dpg.getLegalMoves(row, col);
+        this.renderPhantom();
+        return;
+      }
+      this.phantomSelected = null; this.phantomLegalMoves = [];
+      this.renderPhantom();
+      return;
+    }
+    if (!this.phantomGames) return;
     const pg = this.phantomGames[gi];
     if (!pg || pg.status !== 'playing') {
       this.phantomSelected = null; this.phantomLegalMoves = [];
@@ -1968,8 +2266,8 @@ class CosmicChess {
     if (!god) return;
     this.addLog('⚡ Карма Бога «' + godLabel(godId) + '» снесена полностью! Бог падает!', 'log-rank');
 
-    // 1. Убираем фигуру Бога с доски Уровня Богов
-    const gg = this.godGames[gameNum - 1];
+    // 1. Убираем фигуру Бога с доски Уровня Богов (в дуэли — доска дуэли)
+    const gg = (this.netMode ? this.duelGames : this.godGames)[gameNum - 1];
     if (gg && gg.status === 'playing') {
       const e = gg.engine;
       let removed = false;
@@ -1992,7 +2290,7 @@ class CosmicChess {
     }
 
     // 2. Убираем наместника (короля) с доски Уровня Смертных + понижаем свиту
-    const mg = this.mortalGame;
+    const mg = this.netMode ? this.duelMortalGame : this.mortalGame;
     if (mg && mg.status === 'playing') {
       const binding = buildGodViceroyBinding();
       const vicOwner = binding.godToVic[godId];
@@ -2033,11 +2331,14 @@ class CosmicChess {
   // Вызывается при захвате фигуры Бога на доске Уровня Богов.
   // ----------------------------------------------------------
   onGodCapturedAtGodLevel(godId, gameNum) {
-    const pg = this.phantomGames[gameNum - 1];
+    const games = this.netMode ? this.duelPhantomGames : this.phantomGames;
+    const pg = games && games[gameNum - 1];
     if (!pg || pg.status !== 'playing') return;
     const removed = pg.removeKarma(godId);
     if (removed > 0) {
       this.addLog('[Фантомный мир ' + gameNum + '] Бог «' + godLabel(godId) + '» пал — его карта (' + removed + ' фигур) убрана с доски!', 'log-capture');
+      // Вдруг снятие кармы истребило лагерь на доске — фиксируем победу
+      pg.checkPhantomWinner();
     }
   }
 
@@ -2183,15 +2484,18 @@ class CosmicChess {
     const section = document.getElementById('mortal-level');
     const container = document.getElementById('mortal-board-holder');
     if (!container) return;
-    // В сетевом режиме показываем только дуэль — уровень смертных скрыт
-    if (this.netMode) {
+    // Сетевой режим: доска Смертных показывается только в дуэли лагерёв (она
+    // синхронизируется снимком); в режиме А уровень смертных скрыт.
+    const duel = this.netMode && this.net && this.net.campDuel && this.duelMortalGame;
+    if (this.netMode && !duel) {
       if (section) section.classList.add('hidden');
       return;
     }
     if (section) section.classList.remove('hidden');
-    const mg = this.mortalGame;
+    const mg = duel ? this.duelMortalGame : this.mortalGame;
     if (!mg) { container.innerHTML = ''; this._mortalEls = null; return; }
     this._karmaCounts = this.karmaCounts();
+    if (duel) this.validateMortalSelection();
     const size = mg.engine.size;
 
     // Каркас доски строится один раз на игру
@@ -2244,6 +2548,18 @@ class CosmicChess {
         cell.textContent = text;
         cell.style.color = color;
         cell.style.textShadow = color ? '0 0 4px ' + color : '';
+        if (duel) {
+          // Ходить можно только своим кластером (наместник), когда очередь лагеря
+          const mine = piece && piece.owner === this.myDuelOwner('mortal') &&
+            mg.status === 'playing' && e.turn === piece.color;
+          if (mine || lm) {
+            cell.setAttribute('role', 'button');
+            cell.setAttribute('tabindex', '0');
+          } else {
+            cell.removeAttribute('role');
+            cell.removeAttribute('tabindex');
+          }
+        }
       }
     }
 
@@ -2257,6 +2573,13 @@ class CosmicChess {
         statusEl.textContent = 'Партия завершена · победа: ' + winName +
           ' · Чёрные ' + b + ' — Белые ' + w;
         statusEl.style.color = '#ffd700';
+      } else if (duel) {
+        const mineTurn = e.turn === this.myDuelColor();
+        statusEl.textContent = 'Доска 72x72 · королей-наместников: ' + kings +
+          ' · Чёрные ' + b + ' — Белые ' + w +
+          ' · ход ' + mg.moveCount + ' · ходят ' + (e.turn === 'w' ? 'белые' : 'чёрные') +
+          (mineTurn ? ' (ваш лагерь)' : ' (соперник)');
+        statusEl.style.color = mineTurn ? '#00ff88' : '';
       } else {
         const turnName = e.turn === 'w' ? 'белые' : 'чёрные';
         statusEl.textContent = 'Доска 72x72 · королей-наместников: ' + kings +
@@ -2274,7 +2597,38 @@ class CosmicChess {
   // свита понижается в звании (см. MortalGame.makeMove).
   // ----------------------------------------------------------
   onMortalCellClick(row, col) {
-    if (this.netMode || !this.mortalGame) return;
+    // Дуэль лагерёв: ход шлётся намерением симулятору (уровень 'mortal')
+    if (this.netMode) {
+      if (this.duelOver || !this.duelMortalGame) return;
+      const dmg = this.duelMortalGame;
+      if (dmg.status !== 'playing') {
+        this.mortalSelected = null; this.mortalLegalMoves = [];
+        this.renderMortal(); return;
+      }
+      const de = dmg.engine;
+      const myOwner = this.myDuelOwner('mortal');
+      const dp = de.getPiece(row, col);
+      if (this.mortalSelected) {
+        const move = (this.mortalLegalMoves || []).find(m => m.row === row && m.col === col);
+        if (move) {
+          this.net.sendIntent({ level: 'mortal', fromRow: this.mortalSelected.row, fromCol: this.mortalSelected.col, toRow: row, toCol: col });
+          this.mortalSelected = null; this.mortalLegalMoves = [];
+          this.renderMortal();
+          return;
+        }
+      }
+      // Ходить можно только своим кластером (наместник) и в очередь лагеря
+      if (dp && dp.owner === myOwner && de.turn === dp.color) {
+        this.mortalSelected = { row, col };
+        this.mortalLegalMoves = de.getMovesRaw(row, col);
+        this.renderMortal();
+        return;
+      }
+      this.mortalSelected = null; this.mortalLegalMoves = [];
+      this.renderMortal();
+      return;
+    }
+    if (!this.mortalGame) return;
     const mg = this.mortalGame;
     if (mg.status !== 'playing') {
       this.mortalSelected = null; this.mortalLegalMoves = [];
@@ -2338,6 +2692,14 @@ class CosmicChess {
     const mySide = this.myDuelSide();
     const oppSide = mySide === 'host' ? 'guest' : 'host';
     const camp = (c) => (c === 'b' ? 'чёрные' : 'белые');
+    // Дуэль лагерёв: лагерь = лобби Богов + команда Фантомных + команда Смертных
+    if (this.net.campDuel) {
+      const myName = mySide === 'host' ? 'Ваш лагерь' : 'Лагерь соперника';
+      const oppName = mySide === 'host' ? 'Лагерь соперника' : 'Ваш лагерь';
+      el.innerHTML = '<b>' + myName + ' (' + camp(this.myDuelColor()) + '):</b> ' + fmt(mySide) +
+        '<br><b>' + oppName + ' (' + camp(mySide === 'host' ? 'w' : 'b') + '):</b> ' + fmt(oppSide);
+      return;
+    }
     // Бой «лобби Богов против команды Смертных»: подписи сторон
     const mortalGuest = this.net.mortalDuel || this.net.duelGuestIsMortal;
     if (mortalGuest) {
@@ -2354,9 +2716,9 @@ class CosmicChess {
   renderStatus() {
     const bar = document.getElementById('status-bar');
     if (!bar) return;
-    // Кнопка «Вернуться в команду» — только для смертного гостя в дуэли
+    // Кнопка «Вернуться в команду» — для гостя команды (Смертные/Фантомы) в дуэли
     const backTeam = document.getElementById('btn-back-team');
-    if (backTeam) backTeam.classList.toggle('hidden', !(this.net && this.net.mortalDuel));
+    if (backTeam) backTeam.classList.toggle('hidden', !(this.net && (this.net.mortalDuel || this.net.phantomDuel)));
     if (!this.netMode) {
       bar.innerHTML = '<span class="status-turn">Уровень Богов — 6 игр · ИИ выключен</span>';
       return;
@@ -2364,11 +2726,17 @@ class CosmicChess {
     const offline = (this.netMode === 'player' && this.net && !this.net.hostOnline)
       ? ' <span class="status-check">(связь с хозяином потеряна)</span>' : '';
     if (this.duelOver) {
-      const hostWins = this.duelGames.filter(g => g.winner === 'b').length;
-      const guestWins = this.duelGames.filter(g => g.winner === 'w').length;
+      // Счёт по всем активным доскам (в дуэли лагерёв — три уровня)
+      const all = (this.duelGames || []).slice();
+      if (this.net && this.net.campDuel) {
+        (this.duelPhantomGames || []).forEach(g => all.push(g));
+        if (this.duelMortalGame) all.push(this.duelMortalGame);
+      }
+      const hostWins = all.filter(g => g.winner === 'b').length;
+      const guestWins = all.filter(g => g.winner === 'w').length;
       const won = this.myDuelSide() === this.duelOver;
       bar.innerHTML = '<span class="status-mate">ДУЭЛЬ ОКОНЧЕНА: ' + hostWins + ' — ' + guestWins + ' · ' +
-        (won ? 'победа вашего лобби!' : 'победа соперника') + '</span>' + offline;
+        (won ? 'победа вашего лагеря!' : 'победа соперника') + '</span>' + offline;
       return;
     }
     // Очерёдность: на каждой доске свой ход — белые → чёрные → белые…
@@ -2392,6 +2760,24 @@ class CosmicChess {
     if (mine.length) parts.push('<span class="status-turn">Ваш ход: ' + mine.join(', ') + ' — ходите своей фигурой</span>');
     if (camp.length) parts.push('<span style="color:#88aaff">Ход вашего лагеря: ' + camp.join(', ') + '</span>');
     if (theirs.length) parts.push('<span style="color:#8888cc">Ход соперника: ' + theirs.join(', ') + '</span>');
+    // Дуэль лагерёв: краткая сводка по уровням Кармы и Смертных
+    if (this.net && this.net.campDuel) {
+      const lvlTurn = (game, name) => {
+        if (!game || game.status !== 'playing') return;
+        const t = game.engine.turn;
+        parts.push('<span style="color:' + (t === myColor ? '#00ff88' : '#8888cc') + '">' +
+          name + ': ход ' + (t === 'w' ? 'белых' : 'чёрных') + (t === myColor ? ' (ваш лагерь)' : ' (соперник)') + '</span>');
+      };
+      lvlTurn(this.duelMortalGame, 'Смертные');
+      const ph = this.duelPhantomGames || [];
+      const phPlaying = ph.filter(g => g && g.status === 'playing');
+      if (phPlaying.length) {
+        const phMine = phPlaying.filter(g => g.engine.turn === myColor).length;
+        parts.push('<span style="color:' + (phMine ? '#00ff88' : '#8888cc') + '">Карма: ход ' +
+          (phPlaying[0].engine.turn === 'w' ? 'белых' : 'чёрных') +
+          (phMine ? ' — ' + phMine + ' доска(ы) вашего лагеря' : ' (соперник)') + '</span>');
+      }
+    }
     if (!parts.length) parts.push('<span class="status-turn">Дуэль…</span>');
     bar.innerHTML = parts.join(' · ') + offline;
   }
@@ -2421,15 +2807,21 @@ class CosmicChess {
     this.duelOver = null;
     this.selected = null;
     this.legalMoves = [];
+    this.phantomSelected = null;
+    this.phantomLegalMoves = [];
+    this.mortalSelected = null;
+    this.mortalLegalMoves = [];
     this.logs = [];
     this._turnAt = [];
-    if (role === 'sim') this.duelGames = this.buildDuelBoards();
-    else this.duelGames = [1, 2, 3, 4, 5, 6].map(n => {
-      const gg = new GodGame('d' + n, 'Игра ' + n, []);
-      gg.aiEnabled = false;
-      return gg;
-    });
-    this.addLog('Дуэль лобби началась! 6 досок: чёрный лагерь против белого. Стороны ходят ПО ОЧЕРЕДИ: белые → чёрные → белые… Ходите своей фигурой, когда очередь вашего лагеря.', 'log-rank');
+    this._turnAtPh = [];
+    this._turnAtM = null;
+    // Три уровня дуэли: Боги (6 досок), Карма (6 досок), Смертные (72x72).
+    // Доски Кармы/Смертных строятся всегда, но активны только в дуэли лагерёв
+    // (флаг campDuel выставляется по links сервера при первом опросе).
+    this.duelGames = this.buildDuelBoards();
+    this.duelPhantomGames = this.buildDuelPhantomBoards();
+    this.duelMortalGame = this.buildDuelMortalBoard();
+    this.addLog('Дуэль началась! Чёрный лагерь против Белого на трёх уровнях: Боги, Фантомные Миры (Карма) и Смертные. Ходите своими фигурами по очереди лагерей.', 'log-rank');
     this.renderAll();
     if (role === 'sim') this.net.schedulePush();
   }
@@ -2453,6 +2845,47 @@ class CosmicChess {
     });
   }
 
+  // Доски дуэли Уровня Кармы (Фантомные Миры): 6 стандартных партий 8x8.
+  // Фигуры сохраняют owner='w'/'b' (цвет лагеря — его сравнивает freeForAll
+  // в _isEnemy), а управление привязывается полем ctl: слот i команды =
+  // игра (i//16+1), фигура (i%16): 0..7 — задний ряд, 8..15 — пешки.
+  // Белые фигуры (ряды 0-1) ведут слоты гостя ('G'+i), чёрные (ряды 6-7) —
+  // слоты хозяина ('H'+i).
+  buildDuelPhantomBoards() {
+    const boards = [1, 2, 3, 4, 5, 6].map(n => {
+      const pg = new PhantomGame(n);
+      pg.aiEnabled = false;
+      return pg;
+    });
+    for (let i = 0; i < 96; i++) {
+      const pg = boards[Math.floor(i / 16)];
+      const e = pg.engine;
+      const j = i % 16;
+      if (j < 8) {
+        const w = e.getPiece(0, j), b = e.getPiece(7, j);
+        if (w) w.ctl = 'G' + i;
+        if (b) b.ctl = 'H' + i;
+      } else {
+        const c = j - 8;
+        const w = e.getPiece(1, c), b = e.getPiece(6, c);
+        if (w) w.ctl = 'G' + i;
+        if (b) b.ctl = 'H' + i;
+      }
+    }
+    return boards;
+  }
+
+  // Доска дуэли Уровня Смертных (72x72): единая партия 48 кластеров.
+  // Управление — наместник (король кластера): слот i*6 команды ведёт кластер
+  // i своего лагеря (белые V0..V23 — гости, чёрные V24..V47 — хозяин).
+  // Свита (i*6+k, k!=0) наблюдает — как в режиме «лобби Богов против команды
+  // Смертных». owner фигур остаётся 'V'+idx (его используют понижение звания
+  // и связь Бог↔Наместник), поэтому отдельное поле ctl здесь не нужно.
+  buildDuelMortalBoard() {
+    const mg = new MortalGame();
+    return mg;
+  }
+
   // Сторона дуэли: 'host' (лобби-хозяин, чёрный лагерь) | 'guest'
   myDuelSide() {
     if (this.net && this.net.mySide) return this.net.mySide;
@@ -2464,18 +2897,36 @@ class CosmicChess {
     return this.myDuelSide() === 'host' ? 'b' : 'w';
   }
 
-  // Фигура, которой управляет текущий живой игрок
-  myDuelOwner() {
+  // Фигура (или кластер), которой управляет текущий живой игрок на уровне.
+  // level: 'god' (доски Богов) | 'phantom' (доски Кармы) | 'mortal' (кластер
+  // на доске Смертных). Возвращает owner-идентификатор или null (не управляет).
+  myDuelOwner(level) {
     if (!this.net) return null;
-    // Смертный гость: слот команды (i*6+k) → индекс короля-наместника (i),
-    // сервер нормализует так же (slot // 6), поэтому owner = 'G' + (slot//6).
-    // Свита (k != 0) на досках дуэли не управляет — только наблюдает.
-    if (this.net.mortalDuel && this.net.mortalTeam) {
-      if (this.net.mortalTeam.slot % 6 !== 0) return null;
-      return 'G' + Math.floor(this.net.mortalTeam.slot / 6);
+    level = level || 'god';
+    if (level === 'god') {
+      // Режим А (лобби Богов против команды Смертных): король-наместник
+      // (слот i*6) управляет белым Богом G(i); сервер нормализует слот так же.
+      if (this.net.mortalDuel && this.net.mortalTeam) {
+        if (this.net.mortalTeam.slot % 6 !== 0) return null;
+        return 'G' + Math.floor(this.net.mortalTeam.slot / 6);
+      }
+      if (this.net.lobbySlot < 0) return null;
+      return (this.myDuelSide() === 'host' ? 'H' : 'G') + this.net.lobbySlot;
     }
-    if (this.net.lobbySlot < 0) return null;
-    return (this.myDuelSide() === 'host' ? 'H' : 'G') + this.net.lobbySlot;
+    if (level === 'phantom') {
+      // Дуэль лагерёв: слот команды Фантомных ведёт свою фигуру (ctl).
+      if (!this.net.campDuel || !this.net.phantomTeam) return null;
+      return (this.myDuelSide() === 'host' ? 'H' : 'G') + this.net.phantomTeam.slot;
+    }
+    if (level === 'mortal') {
+      // Дуэль лагерёв: король-наместник (слот i*6) ведёт кластер i своего лагеря.
+      if (!this.net.campDuel || !this.net.mortalTeam) return null;
+      const slot = this.net.mortalTeam.slot;
+      if (slot % 6 !== 0) return null; // свита — наблюдает
+      const vic = (this.myDuelSide() === 'host' ? 24 : 0) + Math.floor(slot / 6);
+      return 'V' + vic;
+    }
+    return null;
   }
 
   // Выделение живёт только пока: фигура цела, её лагерь в очереди хода
@@ -2484,12 +2935,40 @@ class CosmicChess {
     const gg = this.duelGames[this.selected.game];
     const e = gg && gg.engine;
     const p = e && e.getPiece(this.selected.row, this.selected.col);
-    if (!p || p.owner !== this.myDuelOwner() || gg.status !== 'playing' || e.turn !== p.color) {
+    if (!p || p.owner !== this.myDuelOwner('god') || gg.status !== 'playing' || e.turn !== p.color) {
       this.selected = null;
       this.legalMoves = [];
       return;
     }
     this.legalMoves = e.getMoves(this.selected.row, this.selected.col);
+  }
+
+  // Выделение на доске Кармы: фигура цела, ctl = мой, лагерь в очереди хода
+  validatePhantomSelection() {
+    if (!this.netMode || !this.phantomSelected || !this.duelPhantomGames) return;
+    const pg = this.duelPhantomGames[this.phantomSelected.game];
+    const e = pg && pg.engine;
+    const p = e && e.getPiece(this.phantomSelected.row, this.phantomSelected.col);
+    if (!p || (p.ctl || p.owner) !== this.myDuelOwner('phantom') || pg.status !== 'playing' || e.turn !== p.color) {
+      this.phantomSelected = null;
+      this.phantomLegalMoves = [];
+      return;
+    }
+    this.phantomLegalMoves = pg.getLegalMoves(this.phantomSelected.row, this.phantomSelected.col);
+  }
+
+  // Выделение на доске Смертных: фигура цела, кластер = мой, очередь лагеря
+  validateMortalSelection() {
+    if (!this.netMode || !this.mortalSelected || !this.duelMortalGame) return;
+    const mg = this.duelMortalGame;
+    const e = mg.engine;
+    const p = e.getPiece(this.mortalSelected.row, this.mortalSelected.col);
+    if (!p || p.owner !== this.myDuelOwner('mortal') || mg.status !== 'playing' || e.turn !== p.color) {
+      this.mortalSelected = null;
+      this.mortalLegalMoves = [];
+      return;
+    }
+    this.mortalLegalMoves = e.getMovesRaw(this.mortalSelected.row, this.mortalSelected.col);
   }
 
   onDuelCellClick(gi, row, col) {
@@ -2504,7 +2983,7 @@ class CosmicChess {
     if (this.selected && this.selected.game === gi) {
       const move = this.legalMoves.find(m => m.row === row && m.col === col);
       if (move) {
-        this.net.sendIntent({ fromRow: this.selected.row, fromCol: this.selected.col, toRow: row, toCol: col });
+        this.net.sendIntent({ level: 'god', fromRow: this.selected.row, fromCol: this.selected.col, toRow: row, toCol: col });
         this.selected = null;
         this.legalMoves = [];
         this.renderGodGames();
@@ -2525,11 +3004,29 @@ class CosmicChess {
     this.renderGodGames();
   }
 
-  // Симулятор: применить намерение хода игрока (side + slot)
+  // Симулятор: применить намерение хода игрока (side + slot + level).
+  // level: 'god' (доски Богов, owner=H/G+слот лобби) | 'phantom' (доски
+  // Кармы, ctl=H/G+слот команды Фантомных) | 'mortal' (доска Смертных,
+  // король-наместник ведёт кластер V). Старые намерения без level = 'god'.
   applyDuelIntent(side, slot, intent) {
     if (this.netMode !== 'sim' || this.duelOver || !this.duelGames) return false;
     if (!intent || typeof intent.fromRow !== 'number') return false;
-    const owner = (side === 'host' ? 'H' : 'G') + slot;
+    const level = intent.level || 'god';
+    const prefix = side === 'host' ? 'H' : 'G';
+    if (level === 'god') return this.applyGodIntent(prefix + slot, intent);
+    // Карма и Смертные активны только в дуэли лагерёв
+    if (!(this.net && this.net.campDuel)) return false;
+    if (level === 'phantom') return this.applyPhantomIntent(prefix + slot, intent);
+    if (level === 'mortal') {
+      if (slot % 6 !== 0) return false; // свита не ходит — только короли
+      const vic = (side === 'host' ? 24 : 0) + Math.floor(slot / 6);
+      return this.applyMortalIntent('V' + vic, intent);
+    }
+    return false;
+  }
+
+  // Уровень Богов: фигура с owner=owner, очередь её лагеря, ход легален
+  applyGodIntent(owner, intent) {
     for (const gg of this.duelGames) {
       if (gg.status !== 'playing') continue;
       const e = gg.engine;
@@ -2549,19 +3046,88 @@ class CosmicChess {
         }
       }
       this.checkDuelGameEnd(gg);
+      this.checkDuelOverAll();
       return true;
     }
     return false;
   }
 
-  // Симулятор водит ботов. Очерёдность: на каждой доске один ход за тик,
-  // строго по очереди лагерей (белые → чёрные → …). Бот ходит, только если
-  // сейчас его лагерь; пока в очереди живёт человек с фигурой — боты ждут
-  // ему 15 секунд, иначе ход ушёл бы всегда боту.
+  // Уровень Кармы: фигура с ctl=ctl, очередь лагеря, ход легален (с рокировкой)
+  applyPhantomIntent(ctl, intent) {
+    for (const pg of (this.duelPhantomGames || [])) {
+      if (pg.status !== 'playing') continue;
+      const e = pg.engine;
+      const p = e.getPiece(intent.fromRow, intent.fromCol);
+      if (!p || (p.ctl || p.owner) !== ctl) continue;
+      if (e.turn !== p.color) return false;
+      if (!pg.getLegalMoves(intent.fromRow, intent.fromCol).some(m => m.row === intent.toRow && m.col === intent.toCol)) return false;
+      const res = pg.makeMove(intent.fromRow, intent.fromCol, intent.toRow, intent.toCol);
+      if (!res) return false;
+      this.afterPhantomMove(pg, res);
+      return true;
+    }
+    return false;
+  }
+
+  // Уровень Смертных: фигура кластера owner=vicOwner, очередь лагеря
+  applyMortalIntent(vicOwner, intent) {
+    const mg = this.duelMortalGame;
+    if (!mg || mg.status !== 'playing') return false;
+    const e = mg.engine;
+    const p = e.getPiece(intent.fromRow, intent.fromCol);
+    if (!p || p.owner !== vicOwner) return false;
+    if (e.turn !== p.color) return false;
+    if (!e.getMovesRaw(intent.fromRow, intent.fromCol).some(m => m.row === intent.toRow && m.col === intent.toCol)) return false;
+    const res = mg.makeMove(intent.fromRow, intent.fromCol, intent.toRow, intent.toCol);
+    if (!res) return false;
+    this.afterMortalMove(mg, res);
+    return true;
+  }
+
+  // Журнал + межуровневые каскады после хода на доске Кармы
+  afterPhantomMove(pg, res) {
+    if (res.castled) this.addLog('[Фантомный мир ' + pg.gameNum + '] Рокировка! Король и ладья изменились местами.', 'log-rank');
+    if (res.captured) this.addLog('[Фантомный мир ' + pg.gameNum + '] срублено: ' + PIECES[res.captured.type].name + '!', 'log-capture');
+    if (res.promoted) this.addLog('[Фантомный мир ' + pg.gameNum + '] Превращение пешки в Ферзя!', 'log-rank');
+    // Карма снесена → Бог падает → наместник падает → свита понижается
+    if (res.karmaDestroyed) this.onKarmaDestroyed(res.karmaDestroyed, pg.gameNum);
+    if (pg.status === 'finished') {
+      const winName = pg.winner === 'w' ? 'белые' : 'чёрные';
+      this.addLog('[Фантомный мир ' + pg.gameNum + '] партия завершена! Победа: ' + winName, 'log-rank');
+    }
+    this.checkDuelOverAll();
+  }
+
+  // Журнал + каскады после хода на доске Смертных
+  afterMortalMove(mg, res) {
+    if (res.captured) this.addLog('[Смертные] срублено: ' + PIECES[res.captured.type].name + '!', 'log-capture');
+    if (res.demoted && res.demoted.length) {
+      const names = res.demoted.map(d => PIECES[d.from].name + '→' + PIECES[d.to].name).join(', ');
+      this.addLog('[Смертные] пал наместник! Свита лишена благословения и понижена: ' + names, 'log-rank');
+    }
+    if (mg.status === 'finished') {
+      const winName = mg.winner === 'w' ? 'белые' : 'чёрные';
+      this.addLog('[Смертные] партия завершена! Победа: ' + winName, 'log-rank');
+    }
+    this.checkDuelOverAll();
+  }
+
+  // Симулятор водит ботов на всех трёх уровнях дуэли (по одному ходу за тик
+  // на каждой доске). Очерёдность: на каждой доске строго по очереди лагерей.
   driveBotMoves() {
     if (this.netMode !== 'sim' || this.duelOver || !this.duelGames) return false;
     const slots = this.net && this.net.slotsView;
     if (!slots) return false;
+    let moved = this.driveGodBots(slots);
+    if (this.net.campDuel) {
+      if (this.drivePhantomBots(slots)) moved = true;
+      if (this.driveMortalBots(slots)) moved = true;
+    }
+    return moved;
+  }
+
+  // Уровень Богов: боты водятся по owner (H/G + слот лобби)
+  driveGodBots(slots) {
     if (!this._turnAt) this._turnAt = [];
     const BOT_GRACE_MS = 15000;
     const slotOf = (owner) => {
@@ -2628,7 +3194,166 @@ class CosmicChess {
     return moved;
   }
 
-  // Игра завершена при полном истреблении лагеря
+  // Уровень Кармы: боты водятся по ctl (H/G + слот команды Фантомных)
+  drivePhantomBots(slots) {
+    if (!this.duelPhantomGames) return false;
+    if (!this._turnAtPh) this._turnAtPh = [];
+    const BOT_GRACE_MS = 15000;
+    let moved = false;
+    this.duelPhantomGames.forEach((pg, gi) => {
+      if (pg.status !== 'playing') return;
+      const e = pg.engine;
+      const color = e.turn;
+      const prefix = color === 'b' ? 'H' : 'G'; // хозяин = чёрные, гость = белые
+      const roster = color === 'b' ? (slots.hostPhantom || []) : (slots.guestPhantom || []);
+      const mark = this._turnAtPh[gi];
+      if (!mark || mark.color !== color || mark.move !== pg.moveCount) {
+        this._turnAtPh[gi] = { color, move: pg.moveCount, at: Date.now() };
+      }
+      // У лагеря, чья очередь, нет ни одного хода — пропускаем ход
+      if (!this.phantomColorHasMoves(pg, color)) {
+        e.turn = color === 'w' ? 'b' : 'w';
+        moved = true;
+        return;
+      }
+      // Пока в очереди живой человек с ходом — боты не торопят его (15 сек)
+      let humanAlive = false;
+      for (let s = 0; s < roster.length && !humanAlive; s++) {
+        const sl = roster[s];
+        if (sl && sl.kind === 'human' && sl.online && this.ctlHasMoves(pg, prefix + s)) humanAlive = true;
+      }
+      if (humanAlive && Date.now() - this._turnAtPh[gi].at < BOT_GRACE_MS) return;
+      // Ход бота: один за тик на доску
+      for (let s = 0; s < roster.length; s++) {
+        const sl = roster[s];
+        if (!sl || sl.kind !== 'bot') continue;
+        const mv = this.duelBotPick(e, prefix + s, (r, c) => pg.getLegalMoves(r, c));
+        if (!mv) continue;
+        const res = pg.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
+        if (!res) continue;
+        this.afterPhantomMove(pg, res);
+        moved = true;
+        break;
+      }
+    });
+    return moved;
+  }
+
+  // Уровень Смертных: боты водятся наместниками (кластер owner 'V'+idx)
+  driveMortalBots(slots) {
+    const mg = this.duelMortalGame;
+    if (!mg || mg.status !== 'playing') return false;
+    const e = mg.engine;
+    const color = e.turn;
+    const isHost = color === 'b'; // хозяин = чёрный лагерь
+    const roster = isHost ? (slots.hostMortal || []) : (slots.guestMortal || []);
+    if (!this._turnAtM || this._turnAtM.color !== color || this._turnAtM.move !== mg.moveCount) {
+      this._turnAtM = { color, move: mg.moveCount, at: Date.now() };
+    }
+    // У лагеря, чья очередь, нет ни одного хода — пропускаем ход
+    if (!this.mortalColorHasMoves(mg, color)) {
+      e.turn = color === 'w' ? 'b' : 'w';
+      return true;
+    }
+    // Пока в очереди живой наместник с ходом — боты не торопят его (15 сек)
+    let humanAlive = false;
+    for (let i = 0; i < roster.length && !humanAlive; i++) {
+      const sl = roster[i];
+      const vic = (isHost ? 24 : 0) + i;
+      if (sl && sl.kind === 'human' && sl.online && this.mortalClusterHasMoves(mg, 'V' + vic)) humanAlive = true;
+    }
+    if (humanAlive && Date.now() - this._turnAtM.at < 15000) return false;
+    // Ход бота: один за тик
+    for (let i = 0; i < roster.length; i++) {
+      const sl = roster[i];
+      if (!sl || sl.kind !== 'bot') continue;
+      const vic = (isHost ? 24 : 0) + i;
+      const mv = this.duelBotPick(e, 'V' + vic);
+      if (!mv) continue;
+      const res = mg.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
+      if (!res) continue;
+      this.afterMortalMove(mg, res);
+      return true;
+    }
+    return false;
+  }
+
+  // Универсальный выбор хода бота: лучший ход среди фигур, управляемых
+  // ctlOwner. Оценка: захват (по ценности фигуры), продвижение пешки, центр.
+  // movesFn(r,c) — легальные ходы фигуры (для Кармы getLegalMoves с рокировкой,
+  // для Смертных getMovesRaw — без правила шаха).
+  duelBotPick(e, ctlOwner, movesFn) {
+    const getMoves = movesFn || ((r, c) => e.getMovesRaw(r, c));
+    let best = null, bestScore = -Infinity;
+    for (let r = 0; r < e.size; r++) {
+      for (let c = 0; c < e.size; c++) {
+        const p = e.getPiece(r, c);
+        if (!p || (p.ctl || p.owner) !== ctlOwner) continue;
+        for (const m of getMoves(r, c)) {
+          const cap = e.getPiece(m.row, m.col);
+          let score = Math.random() * 1.5;
+          if (cap) score += (PIECES[cap.type] ? PIECES[cap.type].value : 1) * 10;
+          if (p.type === 'P') {
+            const promoRow = ((p.color === 'w') !== e.flipped) ? 0 : e.size - 1;
+            if (m.row === promoRow) score += 150;
+            else score += (e.size - Math.abs(m.row - promoRow)) * 2;
+          }
+          score -= (Math.abs(m.row - e.size / 2) + Math.abs(m.col - e.size / 2)) * 0.05;
+          if (score > bestScore) {
+            bestScore = score;
+            best = { fromRow: r, fromCol: c, toRow: m.row, toCol: m.col };
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  // Есть ли ход у фигуры с ctl=ctl? (Карма)
+  ctlHasMoves(pg, ctl) {
+    const e = pg.engine;
+    for (let r = 0; r < e.size; r++)
+      for (let c = 0; c < e.size; c++) {
+        const p = e.getPiece(r, c);
+        if (p && (p.ctl || p.owner) === ctl && pg.getLegalMoves(r, c).length > 0) return true;
+      }
+    return false;
+  }
+
+  // Есть ли у лагеря (цвет) хотя бы один ход? (Карма)
+  phantomColorHasMoves(pg, color) {
+    const e = pg.engine;
+    for (let r = 0; r < e.size; r++)
+      for (let c = 0; c < e.size; c++) {
+        const p = e.getPiece(r, c);
+        if (p && p.color === color && pg.getLegalMoves(r, c).length > 0) return true;
+      }
+    return false;
+  }
+
+  // Есть ли ход у кластера наместника (owner)? (Смертные)
+  mortalClusterHasMoves(mg, vicOwner) {
+    const e = mg.engine;
+    for (let r = 0; r < e.size; r++)
+      for (let c = 0; c < e.size; c++) {
+        const p = e.getPiece(r, c);
+        if (p && p.owner === vicOwner && e.getMovesRaw(r, c).length > 0) return true;
+      }
+    return false;
+  }
+
+  // Есть ли у лагеря (цвет) хотя бы один ход? (Смертные)
+  mortalColorHasMoves(mg, color) {
+    const e = mg.engine;
+    for (let r = 0; r < e.size; r++)
+      for (let c = 0; c < e.size; c++) {
+        const p = e.getPiece(r, c);
+        if (p && p.color === color && e.getMovesRaw(r, c).length > 0) return true;
+      }
+    return false;
+  }
+
+  // Игра завершена при полном истреблении лагеря (на конкретной доске)
   checkDuelGameEnd(gg) {
     if (gg.status !== 'playing') return;
     const b = gg.engine.countPieces('b');
@@ -2637,73 +3362,132 @@ class CosmicChess {
       gg.status = 'finished';
       gg.winner = b === 0 ? 'w' : 'b';
       this.addLog(`[${gg.name}] Партия завершена!`, 'log-rank');
-      if (this.duelGames.every(g => g.status === 'finished')) {
-        const hostWins = this.duelGames.filter(g => g.winner === 'b').length;
-        const guestWins = this.duelGames.filter(g => g.winner === 'w').length;
-        this.duelOver = hostWins >= guestWins ? 'host' : 'guest';
-        this.addLog(`ДУЭЛЬ ОКОНЧЕНА: ${hostWins} — ${guestWins}`, 'log-rank');
-      }
     }
+    this.checkDuelOverAll();
   }
 
-  // Снимок состояния дуэли (симулятор → гостям)
+  // Дуэль окончена, когда завершены все активные доски (в дуэли лагерёв —
+  // три уровня: 6 Богов + 6 Кармы + 1 Смертных). Победа — лагерю, взявшему
+  // больше досок.
+  checkDuelOverAll() {
+    if (this.duelOver) return;
+    const all = (this.duelGames || []).slice();
+    if (this.net && this.net.campDuel) {
+      (this.duelPhantomGames || []).forEach(g => all.push(g));
+      if (this.duelMortalGame) all.push(this.duelMortalGame);
+    }
+    if (!all.length || !all.every(g => g.status === 'finished')) return;
+    const hostWins = all.filter(g => g.winner === 'b').length;
+    const guestWins = all.filter(g => g.winner === 'w').length;
+    this.duelOver = hostWins >= guestWins ? 'host' : 'guest';
+    this.addLog(`ДУЭЛЬ ОКОНЧЕНА: ${hostWins} — ${guestWins}`, 'log-rank');
+  }
+
+  // Снимок состояния дуэли (симулятор → гостям), формат v2:
+  // { v:2, gods:[6 досок Богов], phantoms:[6 досок Кармы], mortal:{доска Смертных} }.
+  // Карточка доски: { board, turn, status, winner, moveCount }; клеткаboard —
+  // [type, color, owner, id, ctl, godId] (ctl — управляющий слот для фигур
+  // Кармы, godId — привязка к Богу для подсветки Кармы и подсказок).
   buildSnapshot() {
-    const ser = (e) => {
+    const serGame = (game) => {
+      const e = game.engine;
       const rows = [];
       for (let r = 0; r < e.size; r++) {
         const row = [];
         for (let c = 0; c < e.size; c++) {
           const p = e.board[r][c];
-          row.push(p ? [p.type, p.color, p.owner || '', p.id || ''] : null);
+          row.push(p ? [p.type, p.color, p.owner || '', p.id || '', p.ctl || '', p.godId || ''] : null);
         }
         rows.push(row);
       }
-      return rows;
+      return {
+        board: rows,
+        turn: e.turn,
+        status: game.status,
+        winner: game.winner || null,
+        moveCount: game.moveCount,
+      };
     };
-    return this.duelGames.map(gg => ({
-      board: ser(gg.engine),
-      turn: gg.engine.turn,
-      status: gg.status,
-      winner: gg.winner || null,
-      moveCount: gg.moveCount,
-    }));
+    const campDuel = this.net && this.net.campDuel;
+    return {
+      v: 2,
+      gods: (this.duelGames || []).map(serGame),
+      phantoms: campDuel ? (this.duelPhantomGames || []).map(serGame) : [],
+      mortal: campDuel && this.duelMortalGame ? serGame(this.duelMortalGame) : null,
+    };
   }
 
-  // Гость: восстановить доски из снимка
+  // Гость: восстановить доски из снимка (v2 или старый массив из 6 досок Богов)
   applySnapshot(snap) {
-    if (!Array.isArray(snap) || !this.duelGames) return;
+    if (!snap || !this.duelGames) return;
+    // Старый формат (v1): массив из 6 досок Уровня Богов
+    if (Array.isArray(snap)) {
+      const deserV1 = (e, rows) => {
+        e.initBoard();
+        for (let r = 0; r < rows.length; r++)
+          for (let c = 0; c < rows[r].length; c++) {
+            const cell = rows[r][c];
+            if (cell) e.board[r][c] = { type: cell[0], color: cell[1], owner: cell[2] || null, id: cell[3] || null };
+          }
+      };
+      snap.forEach((g, i) => {
+        if (!this.duelGames[i]) return;
+        deserV1(this.duelGames[i].engine, g.board);
+        this.duelGames[i].engine.turn = g.turn === 'b' ? 'b' : 'w';
+        this.duelGames[i].status = g.status;
+        this.duelGames[i].winner = g.winner || null;
+        this.duelGames[i].moveCount = g.moveCount;
+      });
+      this.checkDuelOverAll();
+      return;
+    }
+    if (snap.v !== 2) return;
     const deser = (e, rows) => {
       e.initBoard();
       for (let r = 0; r < rows.length; r++)
         for (let c = 0; c < rows[r].length; c++) {
           const cell = rows[r][c];
-          if (cell) e.board[r][c] = { type: cell[0], color: cell[1], owner: cell[2] || null, id: cell[3] || null };
+          if (cell) e.board[r][c] = { type: cell[0], color: cell[1], owner: cell[2] || null, id: cell[3] || null, ctl: cell[4] || null, godId: cell[5] || null };
         }
     };
-    snap.forEach((g, i) => {
-      if (!this.duelGames[i]) return;
-      deser(this.duelGames[i].engine, g.board);
+    const applyGame = (game, data) => {
+      if (!game || !data) return;
+      deser(game.engine, data.board);
       // Очерёдность приходит из снимка — иначе очередь застынет навсегда
-      this.duelGames[i].engine.turn = g.turn === 'b' ? 'b' : 'w';
-      this.duelGames[i].status = g.status;
-      this.duelGames[i].winner = g.winner || null;
-      this.duelGames[i].moveCount = g.moveCount;
-    });
+      game.engine.turn = data.turn === 'b' ? 'b' : 'w';
+      game.status = data.status;
+      game.winner = data.winner || null;
+      game.moveCount = data.moveCount;
+    };
+    (snap.gods || []).forEach((g, i) => applyGame(this.duelGames[i], g));
+    (snap.phantoms || []).forEach((g, i) => applyGame(this.duelPhantomGames && this.duelPhantomGames[i], g));
+    if (snap.mortal) applyGame(this.duelMortalGame, snap.mortal);
+    // Перепроверка выделений после синхронизации
     if (this.selected) {
       const gg = this.duelGames[this.selected.game];
-      const p = gg.engine.getPiece(this.selected.row, this.selected.col);
-      if (!p || p.owner !== this.myDuelOwner() || gg.status !== 'playing' || gg.engine.turn !== p.color) {
+      const p = gg && gg.engine.getPiece(this.selected.row, this.selected.col);
+      if (!p || p.owner !== this.myDuelOwner('god') || gg.status !== 'playing' || gg.engine.turn !== p.color) {
         this.selected = null;
         this.legalMoves = [];
       }
     }
-    // Гость тоже узнаёт об окончании дуэли (симулятор шлёт статусы партий)
-    if (!this.duelOver && this.duelGames.every(g => g.status === 'finished')) {
-      const hostWins = this.duelGames.filter(g => g.winner === 'b').length;
-      const guestWins = this.duelGames.filter(g => g.winner === 'w').length;
-      this.duelOver = hostWins >= guestWins ? 'host' : 'guest';
-      this.addLog('ДУЭЛЬ ОКОНЧЕНА: ' + hostWins + ' — ' + guestWins, 'log-rank');
+    if (this.phantomSelected) {
+      const pg = this.duelPhantomGames && this.duelPhantomGames[this.phantomSelected.game];
+      const p = pg && pg.engine.getPiece(this.phantomSelected.row, this.phantomSelected.col);
+      if (!p || (p.ctl || p.owner) !== this.myDuelOwner('phantom') || pg.status !== 'playing' || pg.engine.turn !== p.color) {
+        this.phantomSelected = null;
+        this.phantomLegalMoves = [];
+      }
     }
+    if (this.mortalSelected && this.duelMortalGame) {
+      const p = this.duelMortalGame.engine.getPiece(this.mortalSelected.row, this.mortalSelected.col);
+      if (!p || p.owner !== this.myDuelOwner('mortal') || this.duelMortalGame.status !== 'playing' || this.duelMortalGame.engine.turn !== p.color) {
+        this.mortalSelected = null;
+        this.mortalLegalMoves = [];
+      }
+    }
+    // Гость тоже узнаёт об окончании дуэли (симулятор шлёт статусы партий)
+    this.checkDuelOverAll();
   }
 
   // ----------------------------------------------------------

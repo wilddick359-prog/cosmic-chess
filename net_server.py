@@ -198,17 +198,24 @@ def purge_empty_lobbies():
 
 
 def purge_dead_links():
-    """Чистит ссылки «команда Смертных ↔ лобби Богов» на удалённые стороны.
+    """Чистит ссылки «команда ↔ лобби Богов» на удалённые стороны.
     Вызывать только под захваченным LOCK:
-      - лобби без команды: mortalLink, заявки и приглашения к удалённым командам;
+      - лобби без команды: mortalLink/phantomLink, заявки и приглашения
+        к удалённым командам;
       - команда без лобби: godLink, заявка и приглашение в удалённое лобби."""
     for l in LOBBIES.values():
         reqs = l.get('linkRequests')
         if reqs:
             l['linkRequests'] = [r for r in reqs if r['code'] in MORTAL_LOBBIES]
+        preqs = l.get('phantomLinkRequests')
+        if preqs:
+            l['phantomLinkRequests'] = [r for r in preqs if r['code'] in PHANTOM_LOBBIES]
         ml = l.get('mortalLink')
         if ml and ml['code'] not in MORTAL_LOBBIES:
             l['mortalLink'] = None
+        pl = l.get('phantomLink')
+        if pl and pl['code'] not in PHANTOM_LOBBIES:
+            l['phantomLink'] = None
         inv = l.get('mortalInvite')
         if inv and inv['code'] not in MORTAL_LOBBIES:
             l['mortalInvite'] = None
@@ -222,6 +229,24 @@ def purge_dead_links():
         gi = t.get('godInvite')
         if gi and gi['code'] not in LOBBIES:
             t['godInvite'] = None
+    for t in PHANTOM_LOBBIES.values():
+        gl = t.get('godLink')
+        if gl and gl['code'] not in LOBBIES:
+            t['godLink'] = None
+        pt = t.get('pendingTo')
+        if pt and pt not in LOBBIES:
+            t['pendingTo'] = None
+
+
+def remove_phantom_locked(code):
+    """Удаляет команду Фантомных Миров и её ссылки на лобби. Вызывать
+    только под захваченным LOCK."""
+    PHANTOM_LOBBIES.pop(code, None)
+    for l in LOBBIES.values():
+        if l.get('phantomLink') and l['phantomLink']['code'] == code:
+            l['phantomLink'] = None
+        l['phantomLinkRequests'] = [r for r in l.get('phantomLinkRequests', [])
+                                    if r['code'] != code]
 
 
 def remove_mortal_locked(code):
@@ -379,6 +404,15 @@ class Handler(SimpleHTTPRequestHandler):
             return self._handle_phantom_bots(data)
         if u.path == '/api/phantom/list':
             return self._handle_phantom_list(data)
+        # Связь «команда Фантомных Миров ↔ лобби Богов» (зеркало связи Смертных)
+        if u.path == '/api/phantom/link':
+            return self._handle_phantom_link(data)
+        if u.path == '/api/phantom/link/cancel':
+            return self._handle_phantom_link_cancel(data)
+        if u.path == '/api/phantom/link/respond':
+            return self._handle_phantom_link_respond(data)
+        if u.path == '/api/phantom/link/unlink':
+            return self._handle_phantom_link_unlink(data)
         if u.path == '/api/challenge':
             return self._handle_challenge(data)
         if u.path == '/api/duel/poll':
@@ -458,6 +492,14 @@ class Handler(SimpleHTTPRequestHandler):
                         ml = dict(ml)
                         ml['humans'] = sum(1 for s in t['slots'] if s['kind'] == 'human')
                         ml['bots'] = sum(1 for s in t['slots'] if s['kind'] == 'bot')
+                # Связь с командой Фантомных Миров: живые счётчики или None
+                pl = l.get('phantomLink')
+                if pl:
+                    pt = PHANTOM_LOBBIES.get(pl['code'])
+                    if pt:
+                        pl = dict(pl)
+                        pl['humans'] = sum(1 for s in pt['slots'] if s['kind'] == 'human')
+                        pl['bots'] = sum(1 for s in pt['slots'] if s['kind'] == 'bot')
                 # Информация о своей дуэли: кто симулятор (hostCode) и гость-ли
                 # смертная команда (нужно клиенту, чтобы построить доски с королями)
                 duel_id = l.get('duel')
@@ -478,8 +520,10 @@ class Handler(SimpleHTTPRequestHandler):
                     'duelHost': duel_host,
                     'duelGuestIsMortal': duel_guest_mortal,
                     'mortalLink': ml,
+                    'phantomLink': pl,
                     'mortalInvite': l.get('mortalInvite'),
                     'linkRequests': l.get('linkRequests', []),
+                    'phantomLinkRequests': l.get('phantomLinkRequests', []),
                     'slots': [{'name': s['name'], 'kind': s['kind'],
                                'online': (s['kind'] == 'human' and is_online(s['seen'], now)) or
                                          (s['kind'] == 'bot')}
@@ -673,6 +717,25 @@ class Handler(SimpleHTTPRequestHandler):
             if (s['kind'] == 'human' and s.get('token') == token) or s.get('staleToken') == token:
                 return i
         return None
+
+    def _team_slot_auth(self, team, slot, token, now):
+        """Авторизация игрока по слоту команды (Смертные/Фантомные Миры)
+        в дуэли лагерёв: продлевает присутствие активного игрока или
+        возвращает слот вернувшемуся (токен в «ожидании»)."""
+        if not team or not isinstance(slot, int) or not (0 <= slot < len(team['slots'])):
+            return False
+        ms = team['slots'][slot]
+        if ms['kind'] == 'human' and ms.get('token') == token:
+            ms['seen'] = now
+            return True
+        if ms.get('staleToken') == token:
+            ms['kind'] = 'human'
+            ms['token'] = token
+            ms['name'] = ms.pop('staleName', None) or ms['name']
+            ms['seen'] = now
+            ms.pop('staleToken', None)
+            return True
+        return False
 
     def _handle_mortal_create(self, data):
         with LOCK:
@@ -914,9 +977,21 @@ class Handler(SimpleHTTPRequestHandler):
     # только королями (слоты кластера i % 6 == 0); свита остаётся на доске.
 
     def _mortal_duel_of(self, team_code):
-        """Активная дуэль, где команда Смертных — гость (или None)."""
+        """Активная дуэль, где команда Смертных участвует (или None):
+        гостья старого боя «лобби против команды» либо привязанная команда
+        в дуэли лагерёв."""
         for d, duel in DUELS.items():
             if duel.get('guestIsMortal') and duel.get('guestCode') == team_code:
+                return d
+            if team_code and team_code in (duel.get('hostMortal'), duel.get('guestMortal')):
+                return d
+        return None
+
+    def _phantom_duel_of(self, team_code):
+        """Активная дуэль, где привязанная команда Фантомных Миров участвует
+        в дуэли лагерёв (или None)."""
+        for d, duel in DUELS.items():
+            if team_code and team_code in (duel.get('hostPhantom'), duel.get('guestPhantom')):
                 return d
         return None
 
@@ -1076,6 +1151,9 @@ class Handler(SimpleHTTPRequestHandler):
             'camp': camp,
             'humans': humans,
             'bots': bots,
+            'godLink': lobby.get('godLink'),
+            'pendingTo': lobby.get('pendingTo'),
+            'duel': self._phantom_duel_of(lobby['code']),
             'slots': [
                 {'name': s['name'], 'kind': s['kind'],
                  'game': i // 16 + 1,                 # номер Фантомной игры 1..6
@@ -1227,9 +1305,119 @@ class Handler(SimpleHTTPRequestHandler):
                     if not any(s['kind'] == 'human' and is_online(s['seen'], now)
                                for s in l['slots'])]
             for c in dead:
-                PHANTOM_LOBBIES.pop(c, None)
+                remove_phantom_locked(c)
             views = [self._phantom_view(l, None, now) for l in PHANTOM_LOBBIES.values()]
             return self._json({'ok': True, 'teams': views, 'serverIp': LAN_IP, 'port': PORT})
+
+    # ---------------- Связь «команда Фантомных Миров ↔ лобби Богов» ----------------
+    # Зеркало связи команды Смертных: капитан команды Фантомных выбирает лобби
+    # Богов и отправляет заявку; хозяин лобби принимает или отклоняет. Команда
+    # привязывается К ОДНОМУ лобби. Ссылки хранятся на обеих сторонах
+    # (lobby.phantomLink ↔ team.godLink) и чистятся при удалении (purge_dead_links).
+    # Отдельное поле заявок phantomLinkRequests — чтобы не смешивать с
+    # linkRequests команды Смертных.
+
+    def _handle_phantom_link(self, data):
+        """Заявка капитана команды Фантомных на подключение к лобби Богов."""
+        code = str(data.get('code', '')).upper()
+        token = str(data.get('token') or '')
+        target = str(data.get('target', '')).upper().strip()
+        with LOCK:
+            team = PHANTOM_LOBBIES.get(code)
+            if not team or token != team.get('captainToken'):
+                return self._json({'ok': False, 'error': 'Нет доступа'}, 403)
+            if team.get('godLink'):
+                return self._json({'ok': False, 'error': 'Команда уже подключена к лобби'}, 409)
+            if team.get('pendingTo'):
+                return self._json({'ok': False, 'error': 'Заявка уже отправлена'}, 409)
+            lobby = LOBBIES.get(target)
+            if not lobby:
+                return self._json({'ok': False, 'error': 'Лобби не найдено'}, 404)
+            if lobby.get('phantomLink'):
+                return self._json({'ok': False, 'error': 'Лобби уже подключено к команде'}, 409)
+            reqs = lobby.setdefault('phantomLinkRequests', [])
+            if any(r['code'] == code for r in reqs):
+                return self._json({'ok': False, 'error': 'Заявка уже отправлена'}, 409)
+            reqs.append({'code': code, 'captain': team['captainName'],
+                         'camp': team.get('camp', 'w'), 'ts': time.time()})
+            team['pendingTo'] = target
+            LOCK.notify_all()
+            return self._json({'ok': True})
+
+    def _handle_phantom_link_cancel(self, data):
+        """Капитан отзывает свою заявку (пока хозяин лобби не ответил)."""
+        code = str(data.get('code', '')).upper()
+        token = str(data.get('token') or '')
+        with LOCK:
+            team = PHANTOM_LOBBIES.get(code)
+            if not team or token != team.get('captainToken'):
+                return self._json({'ok': False, 'error': 'Нет доступа'}, 403)
+            target = team.get('pendingTo')
+            if target:
+                lobby = LOBBIES.get(target)
+                if lobby:
+                    lobby['phantomLinkRequests'] = [r for r in lobby.get('phantomLinkRequests', [])
+                                                    if r['code'] != code]
+                team['pendingTo'] = None
+            LOCK.notify_all()
+            return self._json({'ok': True})
+
+    def _handle_phantom_link_respond(self, data):
+        """Хозяин лобби Богов принимает или отклоняет заявку команды Фантомных."""
+        code = str(data.get('code', '')).upper()
+        token = str(data.get('token') or '')
+        req_code = str(data.get('request', '')).upper()
+        accept = bool(data.get('accept'))
+        with LOCK:
+            lobby = LOBBIES.get(code)
+            if not lobby or token != lobby.get('hostToken'):
+                return self._json({'ok': False, 'error': 'Нет доступа'}, 403)
+            reqs = lobby.get('phantomLinkRequests', [])
+            req = next((r for r in reqs if r['code'] == req_code), None)
+            if not req:
+                return self._json({'ok': False, 'error': 'Заявка не найдена'}, 404)
+            reqs.remove(req)
+            team = PHANTOM_LOBBIES.get(req_code)
+            if not accept:
+                if team:
+                    team['pendingTo'] = None
+                LOCK.notify_all()
+                return self._json({'ok': True, 'accepted': False})
+            if not team:
+                return self._json({'ok': False, 'error': 'Команда уже вышла'}, 409)
+            if team.get('godLink') or lobby.get('phantomLink'):
+                return self._json({'ok': False, 'error': 'Уже есть подключение'}, 409)
+            now = time.time()
+            lobby['phantomLink'] = {'code': req_code, 'camp': team.get('camp', 'w'),
+                                    'captain': team['captainName'], 'since': now}
+            team['godLink'] = {'code': code, 'host': lobby['hostName'], 'since': now}
+            team['pendingTo'] = None
+            lobby['phantomLinkRequests'] = []
+            LOCK.notify_all()
+            return self._json({'ok': True, 'accepted': True})
+
+    def _handle_phantom_link_unlink(self, data):
+        """Отключить команду от лобби: может хозяин лобби или капитан команды."""
+        code = str(data.get('code', '')).upper()
+        token = str(data.get('token') or '')
+        with LOCK:
+            lobby = LOBBIES.get(code)
+            if lobby and token == lobby.get('hostToken') and lobby.get('phantomLink'):
+                t = PHANTOM_LOBBIES.get(lobby['phantomLink']['code'])
+                lobby['phantomLink'] = None
+                if t and t.get('godLink') and t['godLink']['code'] == code:
+                    t['godLink'] = None
+                LOCK.notify_all()
+                return self._json({'ok': True})
+            team = PHANTOM_LOBBIES.get(code)
+            if team and token == team.get('captainToken') and team.get('godLink'):
+                l = LOBBIES.get(team['godLink']['code'])
+                team['godLink'] = None
+                if l and l.get('phantomLink') and l['phantomLink']['code'] == code:
+                    l['phantomLink'] = None
+                LOCK.notify_all()
+                return self._json({'ok': True})
+            return self._json({'ok': False, 'error': 'Нет подключения или доступа'}, 403)
 
     # ---------------- Вызов в бой ----------------
     def _handle_challenge(self, data):
@@ -1252,11 +1440,18 @@ class Handler(SimpleHTTPRequestHandler):
             lobby['hostSeen'] = now
             opp['hostSeen'] = now
             duel_id = make_id('d')
+            # Дуэль лагерёв: к каждому лобби привязаны его команды (Смертные
+            # и Фантомные Миры). Симулятор строит доски трёх уровней и знает,
+            # какие слоты команд участвуют в бою.
             duel = {
                 'id': duel_id,
                 'hostCode': code,
                 'hostToken': lobby['hostToken'],
                 'guestCode': target,
+                'hostMortal': (lobby.get('mortalLink') or {}).get('code'),
+                'hostPhantom': (lobby.get('phantomLink') or {}).get('code'),
+                'guestMortal': (opp.get('mortalLink') or {}).get('code'),
+                'guestPhantom': (opp.get('phantomLink') or {}).get('code'),
                 'state': None,
                 'version': 0,
                 'intents': [],
@@ -1290,9 +1485,32 @@ class Handler(SimpleHTTPRequestHandler):
                 out.append({'name': s['name'], 'kind': s['kind'],
                             'online': (s['kind'] == 'human' and is_online(s['seen'], now))})
             return out
+        def phantom_slots(code):
+            # Ростер команды Фантомных Миров — все 96 слотов (figura каждой
+            # игры): симулятору нужны kind/online для ведения ботов
+            t = PHANTOM_LOBBIES.get(code)
+            if not t:
+                return []
+            return [{'name': s['name'], 'kind': s['kind'],
+                     'online': (s['kind'] == 'human' and is_online(s['seen'], now)) or
+                               (s['kind'] == 'bot')}
+                    for s in t['slots']]
         guest = mortal_slots(duel['guestCode']) if duel.get('guestIsMortal') \
             else lobby_slots(duel['guestCode'])
-        return {'host': lobby_slots(duel['hostCode']), 'guest': guest}
+        view = {'host': lobby_slots(duel['hostCode']), 'guest': guest}
+        # Дуэль лагерёв: ростеры привязанных команд (если есть). Симулятор
+        # использует их, чтобы решить, какие фигуры водят люди, а какие — боты.
+        view['hostMortal'] = mortal_slots(duel['hostMortal']) if duel.get('hostMortal') else []
+        view['guestMortal'] = mortal_slots(duel['guestMortal']) if duel.get('guestMortal') else []
+        view['hostPhantom'] = phantom_slots(duel['hostPhantom']) if duel.get('hostPhantom') else []
+        view['guestPhantom'] = phantom_slots(duel['guestPhantom']) if duel.get('guestPhantom') else []
+        view['links'] = {
+            'hostMortal': duel.get('hostMortal'),
+            'hostPhantom': duel.get('hostPhantom'),
+            'guestMortal': duel.get('guestMortal'),
+            'guestPhantom': duel.get('guestPhantom'),
+        }
+        return view
 
     def _handle_duel_poll(self, q):
         duel_id = (q.get('duel') or [''])[0]
@@ -1367,6 +1585,18 @@ class Handler(SimpleHTTPRequestHandler):
                                 ms['name'] = ms.pop('staleName', None) or ms['name']
                                 ms['seen'] = now
                                 ms.pop('staleToken', None)
+                # Дуэль лагерёв: участник привязанной команды (Смертные или
+                # Фантомные Миры) одной из сторон — код запроса совпадает
+                # с кодом команды в дуэли
+                if not side:
+                    for tkey, tside in (('hostMortal', 'host'), ('guestMortal', 'guest'),
+                                        ('hostPhantom', 'host'), ('guestPhantom', 'guest')):
+                        tcode = duel.get(tkey)
+                        if tcode and tcode == lobby_code:
+                            store = MORTAL_LOBBIES if tkey.endswith('Mortal') else PHANTOM_LOBBIES
+                            if self._team_slot_auth(store.get(tcode), slot, token, now):
+                                side = tside
+                            break
                 if not side:
                     for lcode in (duel['hostCode'], duel['guestCode']):
                         l = LOBBIES.get(lcode)
@@ -1451,6 +1681,18 @@ class Handler(SimpleHTTPRequestHandler):
                         if s['token'] and s['token'] == token:
                             side = 'host' if lcode == duel['hostCode'] else 'guest'
                             break
+            # Дуэль лагерёв: намерение от участника привязанной команды
+            # (Смертные/Фантомные Миры). Слот НЕ нормализуем — симулятор
+            # сам разберёт его по уровню намерения (intent.level).
+            if not side:
+                for tkey, tside in (('hostMortal', 'host'), ('guestMortal', 'guest'),
+                                    ('hostPhantom', 'host'), ('guestPhantom', 'guest')):
+                    tcode = duel.get(tkey)
+                    if tcode and tcode == code:
+                        store = MORTAL_LOBBIES if tkey.endswith('Mortal') else PHANTOM_LOBBIES
+                        if self._team_slot_auth(store.get(tcode), slot, token, time.time()):
+                            side = tside
+                        break
             if not side:
                 return self._json({'ok': False, 'error': 'Нет доступа'}, 403)
             # Смертный король с слота кластера (i*6) управляет фигурой гостя
@@ -1492,7 +1734,7 @@ def cleanup_loop():
                       if not any(s['kind'] == 'human' and is_online(s['seen'], now)
                                  for s in l['slots'])]
             for c in dead_p:
-                PHANTOM_LOBBIES.pop(c, None)
+                remove_phantom_locked(c)
             # Ссылки «команда ↔ лобби» на удалённые стороны чистим
             purge_dead_links()
 
