@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head><meta charset="UTF-8"><title>Тест подсветки Кармы</title></head>
+<body style="background:#111;color:#eee;font:14px monospace;">
+<pre id="out"></pre>
+<script src="engine.js?v=58"></script>
+<script src="game.js?v=58"></script>
+<script>
+// Тестируем РЕАЛЬНЫЕ методы прототипа, не вызывая DOM-конструктор:
+// karmaCounts()/karmaClassFor()/karmaClassForPiece() не зависят от DOM.
+const out = [];
+let pass = 0, fail = 0;
+function check(name, cond, info) {
+  if (cond) { pass++; out.push('  PASS ' + name + (info ? '  ' + info : '')); }
+  else { fail++; out.push('  FAIL ' + name + (info ? '  ' + info : '')); }
+}
+
+// Голый экземпляр без конструктора (иначе DOM-стубы)
+const g = Object.create(CosmicChess.prototype);
+g.netMode = null;
+g.phantomGames = [1, 2, 3, 4, 5, 6].map(n => new PhantomGame(n));
+
+// ── 1. Изначально у всех 48 Богов по 4 фигуры Кармы → жёлтый ──
+const kc0 = g.karmaCounts();
+check('karmaCounts: 48 богов', Object.keys(kc0).length === 48, 'всего: ' + Object.keys(kc0).length);
+check('karmaCounts: у каждого по 4', Object.values(kc0).every(v => v === 4),
+      'мин=' + Math.min(...Object.values(kc0)) + ' макс=' + Math.max(...Object.values(kc0)));
+check('4 → жёлтый', g.karmaClassFor(4) === 'karma-yellow', g.karmaClassFor(4));
+
+// ── 2. Маппинг чисел в цвета ──
+check('3 → синий',   g.karmaClassFor(3) === 'karma-blue',  g.karmaClassFor(3));
+check('2 → белый',   g.karmaClassFor(2) === 'karma-white', g.karmaClassFor(2));
+check('1 → красный', g.karmaClassFor(1) === 'karma-red',   g.karmaClassFor(1));
+check('0 → нет',     g.karmaClassFor(0) === null,          String(g.karmaClassFor(0)));
+
+// ── 3. Фигура без godId не подсвечивается ──
+check('без godId → null', g.karmaClassForPiece({ type: 'P', godId: null }) === null);
+check('нет фигуры → null', g.karmaClassForPiece(null) === null);
+
+// ── 4. Снимаем по одной фигуре Кармы у Бога Игра1/Белые/Ладья (g1wR) ──
+const godId = 'g1wR';
+const pg = g.phantomGames[0];
+check('исходно Карма g1wR = 4', pg.countKarma(godId) === 4, String(pg.countKarma(godId)));
+
+const seq = [];
+for (let i = 0; i < 4; i++) {
+  g._karmaCounts = g.karmaCounts();
+  seq.push(g.karmaClassFor(g._karmaCounts[godId] || 0));
+  // убираем одну фигуру Кармы этого Бога с доски Фантомного мира
+  const e = pg.engine;
+  let removed = false;
+  for (let r = 0; r < e.size && !removed; r++)
+    for (let c = 0; c < e.size && !removed; c++) {
+      const p = e.getPiece(r, c);
+      if (p && p.godId === godId) { e.setPiece(r, c, null); removed = true; }
+    }
+  if (!removed) break;
+}
+check('4→3→2→1 цвета', JSON.stringify(seq) === JSON.stringify(['karma-yellow', 'karma-blue', 'karma-white', 'karma-red']), seq.join(','));
+check('Карма g1wR снесена', pg.countKarma(godId) === 0, String(pg.countKarma(godId)));
+
+// ── 5. После полного сноса: 0 → подсветки нет ──
+g._karmaCounts = g.karmaCounts();
+check('после сноса: 0', g._karmaCounts[godId] === 0, String(g._karmaCounts[godId]));
+check('после сноса: null', g.karmaClassForPiece({ type: 'R', godId: godId }) === null);
+// другие Боги не задеты
+check('другой Бог цел (4)', g._karmaCounts['g1wQ'] === 4, String(g._karmaCounts['g1wQ']));
+
+// ── 6. В дуэли (netMode) подсветка выключена ──
+g.netMode = 'player';
+g._karmaCounts = g.karmaCounts();
+check('дуэль: нет подсветки', g.karmaClassForPiece({ type: 'Q', godId: 'g1wQ' }) === null);
+g.netMode = null;
+check('одиночная: жёлтый', g.karmaClassForPiece({ type: 'Q', godId: 'g1wQ' }) === 'karma-yellow');
+
+// ── 7. removeKarma (Бог пал на Уровне Богов) тоже снимает всю Карму ──
+const pg2 = g.phantomGames[1];
+const other = 'g2bQ';
+check('g2bQ Карма = 4', pg2.countKarma(other) === 4, String(pg2.countKarma(other)));
+pg2.removeKarma(other);
+g._karmaCounts = g.karmaCounts();
+check('после removeKarma: 0', g._karmaCounts[other] === 0, String(g._karmaCounts[other]));
+
+out.unshift('ИТОГ: ' + pass + ' PASS, ' + fail + ' FAIL');
+document.getElementById('out').textContent = out.join('\n');
+document.title = (fail === 0 ? 'OK ' : 'FAIL ') + pass + '/' + (pass + fail);
+</script>
+</body>
+</html>
