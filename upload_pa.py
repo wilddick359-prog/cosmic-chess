@@ -46,7 +46,9 @@ CONFIG_FILE = os.path.join(ROOT, 'pa_wsgi_config.py')
 
 FILES = ['net_server.py', 'pa_wsgi.py',
          'index.html', 'style.css', 'engine.js', 'game.js',
-         'game_full.html']
+         'game_full.html',
+         'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-1024.png',
+         '.well-known/assetlinks.json', 'privacy.html']
 
 HOSTS = ['www.pythonanywhere.com', 'eu.pythonanywhere.com']
 

@@ -4,6 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Космические Шахматы</title>
+<link rel="manifest" href="manifest.json?v=1">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=1">
+<link rel="apple-touch-icon" href="icon-192.png?v=1">
+<meta name="theme-color" content="#05051a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -33,6 +40,13 @@ body {
   font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
   min-height: 100vh;
   overflow-x: hidden;
+  /* Длинные неразрывные строки («Ферзь→Ладья→Офицер→Конь→Пешка», коды
+     лобби, подписи наместников) не переносятся по пробелам и уезжали за
+     правый край, из-за чего всю страницу приходилось прокручивать
+     влево-вправо. Разрешаем перенос по любому символу как страховку —
+     обычные слова при этом переносятся по-прежнему по пробелам. */
+  overflow-wrap: break-word;
+  word-wrap: break-word;
 }
 
 #stars { position: fixed; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
@@ -51,6 +65,8 @@ body {
   max-width: 1400px;
   margin: 0 auto;
   padding: 10px;
+  /* Любая вложенная доска/подпись не может растянуть документ шире окна. */
+  overflow-x: hidden;
 }
 
 #game-container.hidden { display: none; }
@@ -117,12 +133,16 @@ h1 {
   justify-content: center;
   font-size: 2em;
   cursor: pointer;
-  transition: all 0.2s;
+  /* transition: all 0.2s — УБРАНО. На доске 72x72 (5184 клетки) каждый
+     transition держал анимацию «all» и заставлял Safari пересчитывать
+     стили и композитировать слой при ЛЮБОМ изменении класса. Это был
+     главный остаточный источник лагов на iPhone. Плавность вернули только
+     маленьким доскам 8x8 (384 клетки) ниже — там она дешёвая. */
   position: relative;
   user-select: none;
 }
 
-.chess-board.large .cell { font-size: 2.2em; }
+.chess-board.large .cell { font-size: 2.2em; transition: background-color 0.15s; }
 .chess-board.medium .cell { font-size: 1.5em; }
 .chess-board.global .cell { font-size: 1.4em; }
 .chess-board.mortal .cell { font-size: calc(var(--mortal-base-cell, 16px) * var(--mortal-zoom, 1) * 0.82); }
@@ -171,8 +191,23 @@ h1 {
   display: inline-grid;
   grid-template-columns: auto auto;
   grid-template-rows: auto auto;
+  /* Рамка с координатами шире самой доски (ранги слева + доска). На узком
+     экране она не должна растягивать документ: max-width:100% + min-width:0
+     у колонок позволяют доске сжиматься вместо того, чтобы вылезать за край
+     и заставлять прокручивать страницу влево-вправо. */
+  max-width: 100%;
+  min-width: 0;
 }
-.board-frame > .chess-board { grid-column: 2; grid-row: 1; }
+.board-frame > .chess-board { grid-column: 2; grid-row: 1; max-width: 100%; }
+.board-frame > .coord-ranks,
+.board-frame > .coord-files { min-width: 0; overflow: hidden; }
+/* Доска Смертных — исключение. Она намеренно шире экрана (72 клетки) и
+   прокручивается внутри собственного окна камеры .mortal-board-scroll
+   (overflow: auto). Ограничение max-width:100% из правил выше обрезало бы
+   правые колонки необратимо — у .chess-board стоит overflow:hidden, и до
+   них нельзя было ни докрутить, ни нажать. Снимаем ограничение только здесь. */
+.mortal-board-scroll > .board-frame,
+.mortal-board-scroll .chess-board { max-width: none; }
 .coord-ranks {
   grid-column: 1;
   grid-row: 1;
@@ -229,7 +264,11 @@ h1 {
   box-shadow: inset 0 0 10px rgba(255, 60, 60, 0.6);
 }
 
-.cell:hover { background: rgba(100, 100, 255, 0.3); }
+/* :hover только там, где есть настоящий курсор. На тач-экранах iOS
+   «залипший» hover заставлял перерисовывать клетку после каждого тапа. */
+@media (hover: hover) {
+  .cell:hover { background: rgba(100, 100, 255, 0.3); }
+}
 
 .cell.selected {
   background: rgba(255, 215, 0, 0.4) !important;
@@ -287,7 +326,7 @@ h1 {
 .rank-bar > div { height: 100%; background: linear-gradient(90deg, #ffd700, #ff8c00); }
 
 .matches-container { display: flex; justify-content: center; gap: 15px; flex-wrap: wrap; }
-.match-board-wrapper { text-align: center; }
+.match-board-wrapper { text-align: center; max-width: 100%; min-width: 0; }
 .match-title { font-size: 0.85em; margin-bottom: 5px; color: #aaccff; }
 .match-status { font-size: 0.75em; margin-top: 5px; color: #888; }
 
@@ -1045,12 +1084,74 @@ h1 {
 }
 
 @media (max-width: 900px) {
-  .chess-board.large { grid-template-columns: repeat(8, 40px); grid-template-rows: repeat(8, 40px); }
-  .chess-board.large .cell { font-size: 1.6em; }
-  .chess-board.global { grid-template-columns: repeat(18, 18px); grid-template-rows: repeat(18, 18px); }
-  .chess-board.global .cell { font-size: 0.9em; }
-  /* На узких экранах базовая клетка Смертных меньше (зум поверх — через --mortal-zoom) */
-  :root { --mortal-base-cell: 11px; }
+  /* ── ПРОИЗВОДИТЕЛЬНОСТЬ НА ТЕЛЕФОНАХ ────────────────────────────────
+     Всё, что ниже, дорого растроваться на iPhone и почти не заметно
+     на маленьком экране. Убираем самые тяжёлые эффекты.               */
+
+  /* Бесконечные CSS-анимации: звёзды и заголовок держат GPU загруженным
+     всю игру. На телефоне звёзды остаются статичными, заголовок — без
+     покачивания (transform-анимация градиентного текста перерисовывает
+     весь h1 каждый кадр). */
+  .star { animation: none; }
+  h1 { animation: none; }
+
+  /* Тень доски 0 0 30px — размытие по контуру элемента 72x72 (≈800x800px).
+     Такая растровая операция повторяется при каждой перерисовке доски. */
+  .chess-board { box-shadow: none; }
+
+  /* Внутренние тени подсветки Кармы: до 384 клеток на доске Смертных.
+     Цвет фона остаётся — подсветка цепочки по-прежнему видна. */
+  .cell.karma-yellow, .cell.karma-blue,
+  .cell.karma-white, .cell.karma-red { box-shadow: none; }
+
+  /* Свечение фигур на доске 72x72: text-shadow ставится JS инлайн-стилем,
+     поэтому переопределяем через !important. На 384 фигурах размытый
+     текст — одна из самых дорогих операций при прокрутке доски. */
+  .chess-board.mortal .cell { text-shadow: none !important; }
+
+  /* Пульсация выделенной клетки (transform: scale) на телефоне только
+     размывает мелкую клетку — оставляем статичную подсветку. */
+  .cell.selected { animation: none; }
+
+  /* ── ШИРИНА ПОД ЭКРАН ───────────────────────────────────────────────
+     Доски были заданы фиксированными пикселями (large 8×40px = 320px,
+     плюс колонка рангов ~20px и рамка), поэтому на узком iPhone они не
+     влезали и резались справа — рядами h и файлами. Переводим размер
+     клетки в fr: доска всегда ровно 100% доступной ширины, что бы ни
+     был за экран. min() с 55px не даёт доскам раздуться на планшете.  */
+  .chess-board.large {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-rows: repeat(8, minmax(0, 1fr));
+    width: 100%;
+    /* Соотношение 1:1 — клетки остаются квадратными на любой ширине. */
+    aspect-ratio: 1 / 1;
+  }
+  .match-board-wrapper { width: 100%; max-width: min(100%, 420px); }
+  /* Кегль фигур следует за размером клетки, иначе символ вылезает за границы. */
+  .chess-board.large .cell { font-size: min(7.2vw, 30px); }
+  .chess-board.global {
+    grid-template-columns: repeat(18, minmax(0, 1fr));
+    grid-template-rows: repeat(18, minmax(0, 1fr));
+    width: 100%;
+    aspect-ratio: 1 / 1;
+  }
+  .chess-board.global .cell { font-size: min(3.4vw, 16px); }
+
+  /* Подписи уровней: длинные предложения не должны растягивать колонку. */
+  .level-title { font-size: 1em; gap: 6px; }
+  .level-badge { font-size: 0.65em; max-width: 100%; }
+  .mortal-hint { font-size: 0.78em; }
+
+  /* Доска Смертных: окно камеры не шире экрана. */
+  .mortal-board-scroll { max-width: 100%; }
+}
+
+/* Очень узкие экраны (iPhone SE / mini, 320–360px): доска 8×8 должна
+   влезть даже вместе с колонкой рангов и рамкой. */
+@media (max-width: 380px) {
+  .chess-board.large .cell { font-size: min(6.6vw, 26px); }
+  .level-title { font-size: 0.92em; }
+  .mortal-hint { display: none; }
 }
 </style>
 </head>
@@ -1184,10 +1285,20 @@ h1 {
 <div id="bot-choose" class="hidden">
   <div id="bot-choose-panel">
     <h2>🤖 ИГРА С БОТАМИ</h2>
-    <p class="menu-sub">Боты играют противника на всех трёх уровнях: Боги + Карма + Смертные. Вы ходите за свой лагерь на всех уровнях.</p>
-    <p class="menu-sub">За какой лагерь играете?</p>
-    <button class="menu-btn" id="bot-camp-w">♔ Играть за Белых</button>
-    <button class="menu-btn" id="bot-camp-b">♚ Играть за Чёрных</button>
+    <div id="bot-camp-step">
+      <p class="menu-sub">Боты играют противника на всех трёх уровнях: Боги + Карма + Смертные. Вы ходите за свой лагерь на всех уровнях.</p>
+      <p class="menu-sub">За какой лагерь играете?</p>
+      <button class="menu-btn" id="bot-camp-w">♔ Играть за Белых</button>
+      <button class="menu-btn" id="bot-camp-b">♚ Играть за Чёрных</button>
+    </div>
+    <div id="bot-level-step" class="hidden">
+      <p class="menu-sub">На каком уровне играете? Остальные уровни боты доведут сами.</p>
+      <button class="menu-btn" id="bot-level-mortal">♟ Уровень Обычных Смертных (72x72)</button>
+      <button class="menu-btn" id="bot-level-phantom">👻 Уровень Кармы (Фантомные миры)</button>
+      <button class="menu-btn" id="bot-level-god">⚡ Уровень Богов</button>
+      <button class="menu-btn" id="bot-level-full">🌌 Полная игра — все три уровня</button>
+      <button class="menu-btn net-back" id="bot-level-back">← Назад: выбор лагеря</button>
+    </div>
     <button class="menu-btn net-back" id="bot-choose-cancel">Отмена</button>
   </div>
 </div>
@@ -2377,7 +2488,12 @@ class PhantomGame {
 function createStars() {
   const c = document.getElementById('stars');
   c.innerHTML = '';
-  for (let i = 0; i < 120; i++) {
+  // На телефоне звёзд меньше: каждая — отдельный узел с бесконечной
+  // CSS-анимацией opacity, и 120 таких анимаций держат GPU загруженным
+  // всю игру (на iPhone это заметный вклад в лаги).
+  const narrow = (window.innerWidth || screen.width || 1024) < 900;
+  const count = narrow ? 40 : 120;
+  for (let i = 0; i < count; i++) {
     const s = document.createElement('div');
     s.className = 'star';
     const size = Math.random() * 2.5 + 0.5;
@@ -2526,6 +2642,19 @@ class NetClient {
     this._pollAbort = null;
     this._pushTimer = null;
     this._stopped = true;
+    this._lastPollSig = null; // сигнатура «что-то изменилось» для гостя
+  }
+
+  // Компактная сигнатура ростеров: видны ли изменения в slotsView.
+  // Нужна, чтобы гость перерисовывал доску только при реальных изменениях,
+  // а не каждый опрос (полная перерисовка ~6700 клеток на телефоне — лаги).
+  _slotsSig(slots) {
+    if (!slots) return '';
+    const part = (arr) => (arr || [])
+      .map(s => s ? (s.kind || '?')[0] + (s.online ? '1' : '0') + (s.name || '') : '_')
+      .join(',');
+    return ['host', 'guest', 'hostMortal', 'guestMortal', 'hostPhantom', 'guestPhantom']
+      .map(k => part(slots[k])).join(';') + ';' + JSON.stringify(slots.links || {});
   }
 
   saveNick(name) {
@@ -3563,11 +3692,15 @@ class NetClient {
           (s.kind === 'bot' ? ' bot' : '') +
           (i === this.lobbySlot ? ' me' : '');
         const state = s.kind === 'bot' ? 'бот' : s.kind === 'human' ? (s.online ? 'онлайн' : 'ждёт') : 'пусто';
-        const namePart = s.kind === 'empty' ? '' : ' — ' + (s.name || '?');
+        // Никнейм — отдельным <span class="slot-nick">: по нему работает
+        // подсветка .net-slot.online .slot-nick (пульсация золотым) в style.css.
+        const nick = (s.kind === 'empty') ? '' : (s.name || '?');
+        const namePart = nick ? ' — <span class="slot-nick"></span>' : '';
         div.innerHTML =
           '<span class="slot-icon">' + (r ? PIECES[r.type].symbol.b : '♟') + '</span>' +
           '<span class="slot-name">' + r.label + (vic ? ' → ' + vic : '') + namePart + '</span>' +
           '<span class="slot-state">' + state + '</span>';
+        if (nick) div.querySelector('.slot-nick').textContent = nick;
         slotsEl.appendChild(div);
       });
     }
@@ -3772,6 +3905,7 @@ class NetClient {
   // ---------------- Дуэль: опрос / снимки / намерения ----------------
   startDuelLoop() {
     this._stopped = false;
+    this._lastPollSig = null; // первый опрос всегда рисует доску
     if (this._pollAbort) this._pollAbort.abort();
     this._pollAbort = new AbortController();
     if (this.role === 'sim') {
@@ -3831,7 +3965,15 @@ class NetClient {
           this.version = d.version;
           this.game.applySnapshot(d.state);
         }
-        this.game.renderAll();
+        // Полная перерисовка — только при реальных изменениях. Сервер шлёт
+        // state лишь при смене версии; остальные опросы (state=null) раньше
+        // всё равно перерисовывали ~6700 клеток 2 раза в секунду — на телефоне
+        // это лаги и зависание вкладки.
+        let needRender = !!d.state;
+        const sig = [d.version, d.hostOnline ? 1 : 0, this.mySide,
+          this.campDuel ? 1 : 0, this._slotsSig(d.slots)].join('|');
+        if (sig !== this._lastPollSig) { this._lastPollSig = sig; needRender = true; }
+        if (needRender) this.game.renderAll();
       } catch (e) {
         if (this._stopped || (this._pollAbort && this._pollAbort.signal.aborted)) return;
         // Дуэль исчезла (команда/лобби удалены) — гость возвращается в команду
@@ -3958,6 +4100,11 @@ class CosmicChess {
     this.netMode = null;     // null | 'sim' | 'player'
     this.botMode = false;    // одиночная игра с ботами: боты ведут лагерь-противника
     this.botCamp = null;     // 'w' | 'b' — лагерь игрока в botMode
+    // Уровень, на котором игрок хочет играть в botMode:
+    // 'mortal' — полная игра (Смертные → Карма → Боги, как раньше);
+    // 'phantom' — только Карма (Фантомные миры), Смертные и Боги заморожены;
+    // 'god' — только Боги, Смертные и Карма заморожены.
+    this.botFocusLevel = null;
     this._botTimer = null;
     this._botFocus = null;   // уровень, с которого запустили игру с ботами
     this.net = new NetClient(this);
@@ -4154,7 +4301,11 @@ class CosmicChess {
     const holder = document.getElementById('mortal-board-holder');
     if (!holder) return;
     const base = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mortal-base-cell')) || 16;
-    const boardPx = 72 * base;
+    // Доска 72x72 + колонка рангов слева (≈22px) — считаем по реальной
+    // ширине рамки, иначе на телефоне правые колонки упирались в край.
+    const frame = holder.querySelector('.board-frame');
+    const frameExtra = frame ? Math.max(0, frame.offsetWidth - 72 * base) : 22;
+    const boardPx = 72 * base + frameExtra;
     const availW = Math.max(100, holder.clientWidth - 16);
     const availH = Math.max(100, window.innerHeight * 0.72 - 16); // высота окна = max-height 72vh
     const z = Math.max(0.2, Math.min(1, Math.min(availW / boardPx, availH / boardPx)));
@@ -4175,8 +4326,27 @@ class CosmicChess {
     document.querySelectorAll('.bot-start').forEach(btn => {
       btn.addEventListener('click', () => this.openBotChooser(btn.getAttribute('data-level') || 'mortal'));
     });
-    document.getElementById('bot-camp-w').addEventListener('click', () => this.startBotGame('w'));
-    document.getElementById('bot-camp-b').addEventListener('click', () => this.startBotGame('b'));
+    document.getElementById('bot-camp-w').addEventListener('click', () => {
+      this._botCampPick = 'w';
+      this._showBotLevelStep();
+    });
+    document.getElementById('bot-camp-b').addEventListener('click', () => {
+      this._botCampPick = 'b';
+      this._showBotLevelStep();
+    });
+    document.getElementById('bot-level-mortal').addEventListener('click', () => {
+      if (this._botCampPick) this.startBotGame(this._botCampPick, 'mortal-only');
+    });
+    document.getElementById('bot-level-full').addEventListener('click', () => {
+      if (this._botCampPick) this.startBotGame(this._botCampPick, 'all');
+    });
+    document.getElementById('bot-level-phantom').addEventListener('click', () => {
+      if (this._botCampPick) this.startBotGame(this._botCampPick, 'phantom');
+    });
+    document.getElementById('bot-level-god').addEventListener('click', () => {
+      if (this._botCampPick) this.startBotGame(this._botCampPick, 'god');
+    });
+    document.getElementById('bot-level-back').addEventListener('click', () => this.botBackToCamp());
     document.getElementById('bot-choose-cancel').addEventListener('click', () => this.closeBotChooser());
     document.getElementById('menu-network').addEventListener('click', () => { this.stopBotMode(); this.net.openLobby(); });
     document.getElementById('menu-rules').addEventListener('click', () => this.openRules());
@@ -4234,14 +4404,15 @@ class CosmicChess {
   }
 
   // ----------------------------------------------------------
-  // ИГРА С БОТАМИ: боты ведут лагерь-противника на ВСЕХ трёх уровнях
-  // (Боги + Карма + Смертные), игрок ходит своим лагерем везде.
-  // Запуск доступен с любого уровня — кнопка «Играть с ботами» на
-  // каждой секции и в главном меню; уровень запуска определяет, куда
-  // прокрутить камеру. Ходы ботов — по таймеру (по одному на тик).
+  // ИГРА С БОТАМИ: боты ведут лагерь-противника, игрок ходит своим лагерем.
+  // Игрок выбирает лагерь (Белые/Чёрные) и уровень, на котором играет:
+  // полная игра (все три уровня), только Карма или только Боги — остальные
+  // уровни заморожены (боты их не водят, клики игрока заблокированы).
+  // Ходы ботов — по таймеру (по одному на тик).
   // ----------------------------------------------------------
   openBotChooser(focus) {
     this._botFocus = focus || 'mortal';
+    this._showBotCampStep();
     const el = document.getElementById('bot-choose');
     if (el) el.classList.remove('hidden');
   }
@@ -4251,11 +4422,38 @@ class CosmicChess {
     if (el) el.classList.add('hidden');
   }
 
-  startBotGame(camp) {
+  // Шаг 1 оверлея: выбор лагеря игрока.
+  _showBotCampStep() {
+    const campStep = document.getElementById('bot-camp-step');
+    const lvlStep = document.getElementById('bot-level-step');
+    if (campStep) campStep.classList.remove('hidden');
+    if (lvlStep) lvlStep.classList.add('hidden');
+    this._botCampPick = null;
+  }
+
+  // Шаг 2 оверлея: выбор уровня, на котором игрок будет играть.
+  _showBotLevelStep() {
+    const campStep = document.getElementById('bot-camp-step');
+    const lvlStep = document.getElementById('bot-level-step');
+    if (campStep) campStep.classList.add('hidden');
+    if (lvlStep) lvlStep.classList.remove('hidden');
+  }
+
+  // Кнопка «Назад» на шаге выбора уровня — вернуться к выбору лагеря.
+  botBackToCamp() {
+    this._showBotCampStep();
+  }
+
+  startBotGame(camp, level) {
     this.closeBotChooser();
     this.stopBotMode();
     this.botMode = true;
     this.botCamp = camp;
+    // level: 'mortal-only' (только Смертные) | 'phantom' (только Карма) |
+    // 'god' (только Боги) | 'all' (полная игра, как раньше). Не задан — полная
+    // игра (обратная совместимость со старым вызовом startBotGame(camp)).
+    this.botFocusLevel = (level === 'phantom' || level === 'god' || level === 'mortal-only')
+      ? level : 'all';
     this.netMode = null;
     if (this.net) this.net.stop();
     document.getElementById('main-menu').classList.add('hidden');
@@ -4268,14 +4466,21 @@ class CosmicChess {
     this.setupPhantomGames();
     this.setupMortalGames();
     this.applyStartRolls();
-    this.addLog('🤖 Игра с ботами: вы за ' + (camp === 'w' ? 'Белых' : 'Чёрных') +
-      '. Боты ведут лагерь-противника на всех трёх уровнях — Боги, Карма и Смертные.', 'log-rank');
+    const campName = camp === 'w' ? 'Белых' : 'Чёрных';
+    const lvlName = this.botFocusLevel === 'god' ? 'Уровне Богов'
+      : this.botFocusLevel === 'phantom' ? 'Уровне Кармы (Фантомные миры)'
+        : this.botFocusLevel === 'mortal-only' ? 'Уровне Обычных Смертных'
+          : 'всех трёх уровней';
+    this.addLog('🤖 Игра с ботами: вы за ' + campName + '. Боты ведут лагерь-противника — ' +
+      (this.botFocusLevel === 'all'
+        ? 'на всех трёх уровнях: Боги, Карма и Смертные.'
+        : 'вы играете на ' + lvlName + ', остальные уровни боты доводят сами (цепочка 36 → 8 → 1 работает).'), 'log-rank');
     this.verifyGodViceroyBinding();
     this.renderAll();
     this._botTimer = setInterval(() => this.botTick(), 500);
-    // Камера — к уровню, с которого запустили игру
-    const secId = this._botFocus === 'god' ? 'god-games-level'
-      : this._botFocus === 'phantom' ? 'phantom-level' : 'mortal-level';
+    // Камера — к уровню, на котором игрок выбрал играть
+    const secId = this.botFocusLevel === 'god' ? 'god-games-level'
+      : this.botFocusLevel === 'phantom' ? 'phantom-level' : 'mortal-level';
     const sec = document.getElementById(secId);
     if (sec && sec.scrollIntoView) sec.scrollIntoView({ block: 'start' });
   }
@@ -4284,6 +4489,34 @@ class CosmicChess {
     if (this._botTimer) { clearInterval(this._botTimer); this._botTimer = null; }
     this.botMode = false;
     this.botCamp = null;
+    this.botFocusLevel = null;
+  }
+
+  // Уровень, на котором игрок ходит САМ (клик по доске разрешён).
+  // 'all' или не задан — полная игра, кликать можно на всех уровнях;
+  // иначе — только на выбранном. В не-бот-режиме кликает игрок везде.
+  botPlayerLevel(level) {
+    if (!this.botMode) return true;
+    const f = this.botFocusLevel;
+    if (!f || f === 'all') return true;
+    // 'mortal' (имя уровня в кликах и botTick) и 'mortal-only' (значение из
+    // меню выбора) — ОДИН и тот же уровень. Без сравнения их между собой
+    // Уровень Обычных Смертных считался чужим: клики по своей доске 72x72
+    // блокировались, а боты вели там ОБА лагеря вместо одного.
+    const canon = (x) => (x === 'mortal-only' ? 'mortal' : x);
+    return canon(f) === canon(level);
+  }
+
+  // Стороны, которые драйвер ботов водит на данном уровне.
+  // На уровне игрока боты ведут только лагерь-противник — свой лагерь
+  // ходит игрок. На ВСЕХ ОСТАЛЬНЫХ уровнях боты ведут ОБА лагеря:
+  // если заморозить их, доска замирает и космическая цепочка
+  // 36 ходов Смертных → 8 ходов Кармы → 1 ход Богов останавливается,
+  // и на Уровнях Смертных и Богов не происходит никаких изменений.
+  botDriverSides(level) {
+    if (!this.botMode) return [];
+    if (this.botPlayerLevel(level)) return [this.botSide()];
+    return ['w', 'b'];
   }
 
   // Сторона бота — всегда противоположна лагерю игрока
@@ -4291,32 +4524,68 @@ class CosmicChess {
     return this.botCamp === 'w' ? 'b' : 'w';
   }
 
-  // Тик ботов: один ход бота за тик (Смертные → Карма → Боги), чтобы
-  // партия шла спокойно и доски не «перегоняли» друг друга.
+  // Тик ботов: КАЖДЫЙ уровень делает не больше одного хода за тик,
+  // независимо от остальных. Раньше был один ход на весь тик с приоритетом
+  // Смертные → Карма → Боги: как только Смертных начинали водить боты (игрок
+  // выбрал другой уровень), они ходили каждый тик и Карма с Богами
+  // голодали — партия на выбранных уровнях застывала.
+  //
+  // Игрок водит только свой выбранный уровень (и только свой лагерь);
+  // остальные уровни боты доводят сами — ОБЕИМИ лагерями, иначе цепочка
+  // 36/8/1 встанет и Уровни Смертных и Богов перестанут меняться.
   botTick() {
     if (!this.botMode || !this.botCamp) return;
-    const B = this.botSide();
     let moved = false;
     const mg = this.mortalGame;
-    if (mg && mg.status === 'playing' && mg.engine.turn === B) moved = this.botMortalMove(mg);
-    if (!moved) {
-      for (const pg of this.phantomGames) {
-        if (pg && pg.status === 'playing' && pg.engine.turn === B) { moved = this.botPhantomMove(pg); if (moved) break; }
-      }
+    if (mg && mg.status === 'playing' && this.botDriverSides('mortal').indexOf(mg.engine.turn) >= 0) moved = this.botMortalMove(mg) || moved;
+    for (const pg of this.phantomGames) {
+      if (pg && pg.status === 'playing' && this.botDriverSides('phantom').indexOf(pg.engine.turn) >= 0) { moved = this.botPhantomMove(pg) || moved; break; }
     }
-    if (!moved) {
-      for (const gg of this.godGames) {
-        if (gg && gg.status === 'playing' && gg.engine.turn === B) { moved = this.botGodMove(gg); if (moved) break; }
-      }
+    for (const gg of this.godGames) {
+      if (gg && gg.status === 'playing' && this.botDriverSides('god').indexOf(gg.engine.turn) >= 0) { moved = this.botGodMove(gg) || moved; break; }
     }
     if (moved) this.renderAll();
   }
 
+  // Быстрый выбор хода бота на доске 72x72: raw-ходы БЕЗ фильтрации шаха
+  // (на уровне Смертных правила шаха нет — makeMove валидирует getMovesRaw)
+  // и оценка O(1) на ход. ChessAI.getBestMove здесь недопустимо дорог:
+  // isKingInCheck + material — это полный обход доски (5184 клетки) на КАЖДЫЙ
+  // кандидатный ход, на телефоне — секунды зависшего основного потока.
+  botMortalPick(e, color) {
+    let best = null, bestScore = -Infinity;
+    for (let r = 0; r < e.size; r++) {
+      for (let c = 0; c < e.size; c++) {
+        const p = e.getPiece(r, c);
+        if (!p || p.color !== color) continue;
+        for (const m of e.getMovesRaw(r, c)) {
+          const cap = e.getPiece(m.row, m.col);
+          let score = Math.random() * 1.5;
+          if (cap) score += (PIECES[cap.type] ? PIECES[cap.type].value : 1) * 10;
+          if (p.type === 'P') {
+            const promoRow = ((p.color === 'w') !== e.flipped) ? 0 : e.size - 1;
+            if (m.row === promoRow) score += 150;
+            else score += (e.size - Math.abs(m.row - promoRow)) * 2;
+          }
+          score -= (Math.abs(m.row - e.size / 2) + Math.abs(m.col - e.size / 2)) * 0.05;
+          if (score > bestScore) {
+            bestScore = score;
+            best = { fromRow: r, fromCol: c, toRow: m.row, toCol: m.col };
+          }
+        }
+      }
+    }
+    return best;
+  }
+
   // Ход бота на Уровне Смертных (+ цепочки: срубленный наместник →
-  // падает его Бог; каждые 36 ходов → Карма)
+  // падает его Бог; каждые 36 ходов → Карма).
+  // Ходит тот, чья очередь (e.turn): на уровне игрока драйверу достаётся
+  // только лагерь бота, на остальных уровнях — оба лагеря.
   botMortalMove(mg) {
+    if (!this.breakDeadlock(mg, 'mortal', 'Смертные')) return false;
     const e = mg.engine;
-    const mv = new ChessAI(e).getBestMove(this.botSide());
+    const mv = this.botMortalPick(e, e.turn);
     if (!mv) return false;
     const res = mg.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
     if (res && res.captured && res.captured.type === 'K' && res.captured.godId) {
@@ -4326,10 +4595,11 @@ class CosmicChess {
     return true;
   }
 
-  // Ход бота на Фантомном мире (+ цепочка: каждые 8 ходов → Боги)
+  // Ход бота на Фантомном мире (+ цепочка: каждые 8 ходов → Боги).
+  // Ходит тот, чья очередь (e.turn) — см. комментарий в botMortalMove.
   botPhantomMove(pg) {
-    const e = pg.engine;
-    const mv = new ChessAI(e).getBestMove(this.botSide());
+    if (!this.breakDeadlock(pg, 'phantom', 'Фантомный мир ' + pg.gameNum)) return false;
+    const mv = new ChessAI(pg.engine).getBestMove(pg.engine.turn);
     if (!mv) return false;
     const res = pg.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
     if (!res) return false;
@@ -4342,12 +4612,13 @@ class CosmicChess {
     return true;
   }
 
-  // Ход бота на Уровне Богов (захват Бога сносит его Карму)
+  // Ход бота на Уровне Богов (захват Бога сносит его Карму).
+  // Ходит тот, чья очередь (e.turn) — см. комментарий в botMortalMove.
   botGodMove(gg) {
-    const e = gg.engine;
-    const mv = new ChessAI(e).getBestMove(this.botSide());
+    if (!this.breakDeadlock(gg, 'god', 'Игра ' + gg.gameNum)) return false;
+    const mv = new ChessAI(gg.engine).getBestMove(gg.engine.turn);
     if (!mv) return false;
-    const res = e.executeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
+    const res = gg.engine.executeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
     gg.moveCount++;
     if (res.captured) {
       this.addLog('[' + gg.name + '] бот срубил: ' + PIECES[res.captured.type].name + '!', 'log-capture');
@@ -4486,6 +4757,9 @@ class CosmicChess {
       const el = this._boardEls[gi];
       el.title.textContent = gg.name;
       const e = gg.engine;
+      // Легальные ходы — Set вместо .find() на каждой клетке каждой доски
+      const lmSet = new Set();
+      for (const m of (this.legalMoves || [])) lmSet.add(m.row * el.size + m.col);
       for (let r = 0; r < el.size; r++) {
         for (let c = 0; c < el.size; c++) {
           const cell = el.cells[r * el.size + c];
@@ -4493,7 +4767,7 @@ class CosmicChess {
           let cls = (r + c) % 2 === 0 ? 'light' : 'dark';
           let text = '';
           let color = '';
-          cell.title = '';
+          let title = '';
           if (piece) {
             text = PIECES[piece.type].symbol[piece.color];
             const owner = entityInfo(piece.owner);
@@ -4501,29 +4775,40 @@ class CosmicChess {
             // Подсказка связи: Бог ↔ его наместник
             if (piece.godId) {
               const vic = this._godVicBinding.godToVic[piece.godId] || '?';
-              cell.title = 'Бог: ' + godLabel(piece.godId) + ' → наместник ' + vicLabel(vic);
+              title = 'Бог: ' + godLabel(piece.godId) + ' → наместник ' + vicLabel(vic);
             }
           }
           if (this.selected && this.selected.game === gi && this.selected.row === r && this.selected.col === c) cls += ' selected';
-          const lm = this.legalMoves.find(m => m.row === r && m.col === c);
+          const lm = lmSet.has(r * el.size + c);
           if (lm) cls += piece ? ' legal-capture' : ' legal-move';
           // Подсветка цепочки Кармы: цвет — по числу живых фигур Кармы
           const kcls = this.karmaClassForPiece(piece);
           if (kcls) cls += ' ' + kcls;
-          cell.className = 'cell ' + cls;
-          cell.textContent = text;
-          cell.style.color = color;
-          cell.style.textShadow = color ? '0 0 8px ' + color : '';
+          // Поклеточная дифферизация: DOM трогаем только при реальном изменении.
+          // Раньше здесь шло 5 безусловных записей на каждую из 384 клеток
+          // (className/textContent/color/textShadow/title) на каждый кадр —
+          // на iPhone это главный источник лагов после досок Смертных.
+          const newCls = 'cell ' + cls;
+          if (cell._dCls !== newCls) { cell.className = newCls; cell._dCls = newCls; }
+          if (cell._dTxt !== text) { cell.textContent = text; cell._dTxt = text; }
+          if (cell._dCol !== color) { cell.style.color = color; cell._dCol = color; }
+          const ts = color ? '0 0 8px ' + color : '';
+          if (cell._dTs !== ts) { cell.style.textShadow = ts; cell._dTs = ts; }
+          if (cell._dTt !== title) { cell.title = title; cell._dTt = title; }
           if (this.netMode) {
             // Ходить можно только своей фигурой, когда очередь её лагеря
             const mine = piece && piece.owner === this.myDuelOwner() &&
               gg.status === 'playing' && e.turn === piece.color;
-            if (mine || lm) {
-              cell.setAttribute('role', 'button');
-              cell.setAttribute('tabindex', '0');
-            } else {
-              cell.removeAttribute('role');
-              cell.removeAttribute('tabindex');
+            const interactive = !!(mine || lm);
+            if (cell._dRole !== interactive) {
+              if (interactive) {
+                cell.setAttribute('role', 'button');
+                cell.setAttribute('tabindex', '0');
+              } else {
+                cell.removeAttribute('role');
+                cell.removeAttribute('tabindex');
+              }
+              cell._dRole = interactive;
             }
           }
         }
@@ -4605,6 +4890,9 @@ class CosmicChess {
       const el = this._phantomEls[gi];
       el.title.textContent = pg.name;
       const e = pg.engine;
+      // Легальные ходы — Set вместо .find() на каждой клетке каждой доски
+      const lmSet = new Set();
+      for (const m of (this.phantomLegalMoves || [])) lmSet.add(m.row * el.size + m.col);
       for (let r = 0; r < el.size; r++) {
         for (let c = 0; c < el.size; c++) {
           const cell = el.cells[r * el.size + c];
@@ -4612,37 +4900,48 @@ class CosmicChess {
           let cls = (r + c) % 2 === 0 ? 'light' : 'dark';
           let text = '';
           let color = '';
-          cell.title = '';
+          let title = '';
           if (piece) {
             text = PIECES[piece.type].symbol[piece.color];
             color = piece.color === 'w' ? '#ffffff' : '#a0a0ff';
-            // Подсказка кармы: какая фигура какому Богу принадлежит
+            // Подсказка кармы: какая фигура какому Богу принадлежит.
+            // Число фигур кармы берём из уже посчитанных _karmaCounts (один
+            // проход по 6 доскам за кадр) вместо pg.countKarma() — тот делал
+            // полный обход доски 8x8 на КАЖДУЮ фигуру (96 обходов за кадр).
             if (piece.godId) {
               const god = godLabel(piece.godId);
-              const karmaCount = pg.countKarma(piece.godId);
-              cell.title = 'Карма Бога «' + god + '» · фигур кармы: ' + karmaCount + '/4';
+              const karmaCount = (this._karmaCounts && this._karmaCounts[piece.godId]) || 0;
+              title = 'Карма Бога «' + god + '» · фигур кармы: ' + karmaCount + '/4';
             }
           }
           if (this.phantomSelected && this.phantomSelected.game === gi && this.phantomSelected.row === r && this.phantomSelected.col === c) cls += ' selected';
-          const lm = this.phantomLegalMoves.find(m => m.row === r && m.col === c);
+          const lm = lmSet.has(r * el.size + c);
           if (lm) cls += piece ? ' legal-capture' : ' legal-move';
           // Подсветка цепочки Кармы: цвет — по числу живых фигур Кармы
           const kcls = this.karmaClassForPiece(piece);
           if (kcls) cls += ' ' + kcls;
-          cell.className = 'cell ' + cls;
-          cell.textContent = text;
-          cell.style.color = color;
-          cell.style.textShadow = color ? '0 0 8px ' + color : '';
+          // Поклеточная дифферизация: DOM трогаем только при реальном изменении.
+          const newCls = 'cell ' + cls;
+          if (cell._dCls !== newCls) { cell.className = newCls; cell._dCls = newCls; }
+          if (cell._dTxt !== text) { cell.textContent = text; cell._dTxt = text; }
+          if (cell._dCol !== color) { cell.style.color = color; cell._dCol = color; }
+          const ts = color ? '0 0 8px ' + color : '';
+          if (cell._dTs !== ts) { cell.style.textShadow = ts; cell._dTs = ts; }
+          if (cell._dTt !== title) { cell.title = title; cell._dTt = title; }
           if (duel) {
             // Ходить можно только своей фигурой (ctl), когда очередь её лагеря
             const mine = piece && (piece.ctl || piece.owner) === this.myDuelOwner('phantom') &&
               pg.status === 'playing' && e.turn === piece.color;
-            if (mine || lm) {
-              cell.setAttribute('role', 'button');
-              cell.setAttribute('tabindex', '0');
-            } else {
-              cell.removeAttribute('role');
-              cell.removeAttribute('tabindex');
+            const interactive = !!(mine || lm);
+            if (cell._dRole !== interactive) {
+              if (interactive) {
+                cell.setAttribute('role', 'button');
+                cell.setAttribute('tabindex', '0');
+              } else {
+                cell.removeAttribute('role');
+                cell.removeAttribute('tabindex');
+              }
+              cell._dRole = interactive;
             }
           }
         }
@@ -4712,7 +5011,16 @@ class CosmicChess {
       this.phantomSelected = null; this.phantomLegalMoves = [];
       this.renderPhantom(); return;
     }
+    // Тупик «фигуры есть, ходов нет» разбирается и по клику игрока: в одиночной
+    // партии за оба лагеря боты не ходят, и без этой проверки доска вставала бы.
+    if (this.breakDeadlock(pg, 'phantom', 'Фантомный мир ' + pg.gameNum)) this.renderPhantom();
+    if (pg.status !== 'playing') { this.phantomSelected = null; this.phantomLegalMoves = []; this.renderPhantom(); return; }
     const e = pg.engine;
+    // Игра с ботами: игрок ходит только на своём выбранном уровне
+    if (this.botMode && !this.botPlayerLevel('phantom')) {
+      this.phantomSelected = null; this.phantomLegalMoves = [];
+      this.renderPhantom(); return;
+    }
     // Игра с ботами: игрок ходит своим лагерем и только в свою очередь
     if (this.botMode && e.turn !== this.botCamp) {
       this.phantomSelected = null; this.phantomLegalMoves = [];
@@ -4937,6 +5245,138 @@ class CosmicChess {
     return String.fromCharCode(97 + col) + (8 - row);
   }
 
+  // ----------------------------------------------------------
+  // ПРАВИЛО МЁРТВОЙ ДОСКИ (тупик «фигуры есть, ходов нет»).
+  //
+  // Баг: у стороны в очереди ФИГУРЫ ЕСТЬ, но ни одна не может сходить — все
+  // заперты соседями (на доске 72x72 кластера сомкнуты почти вплотную).
+  // checkWinner смотрит только на полное истребление (countPieces === 0),
+  // поэтому партия НЕ завершалась и доска вставала намертво: боты не ходили
+  // (pick === null), игрок не мог ходить, цепочка 36/8/1 останавливалась.
+  // Замер: 34 тупика из 40 партий Смертных, 4 из 12 партий Кармы.
+  //
+  // Правило разбирает тупик ВЗАИМНО: снимаются фигуры-блокеры противника
+  // И по одной фигуре застрявшей стороны — так же, как уже работает
+  // «Правило 5 ходов» (enforceFiveMoveRule) в движке. Если за 12 попыток
+  // ход так и не появился, партия завершается победой той стороны, что может ходить.
+  //
+  // level: 'mortal' | 'phantom' | 'god'. Возвращает true, если сторона может ходить.
+  // ----------------------------------------------------------
+  boardMovesOf(g, level, r, c) {
+    if (level === 'phantom') return g.getLegalMoves(r, c);
+    if (level === 'god') return g.engine.getMoves(r, c);
+    return g.engine.getMovesRaw(r, c);
+  }
+
+  // Может ли сторона в очереди сходить хотя бы одной фигурой
+  sideCanMove(g, level) {
+    if (!g) return true;
+    const e = g.engine;
+    // ВАЖНО: статус партии лежит на ИГРЕ (g.status), а не на доске (g.engine) —
+    // g.engine это поле 72x72/8x8 без поля status, и проверка e.status !== 'playing'
+    // всегда давала true, из-за чего тупик никогда не обнаруживался.
+    if (g.status !== 'playing' || !e) return true;
+    if (e.countPieces(e.turn) === 0) return true; // истребление — это не тупик
+    for (let r = 0; r < e.size; r++) {
+      for (let c = 0; c < e.size; c++) {
+        const p = e.getPiece(r, c);
+        if (!p || p.color !== e.turn) continue;
+        if (this.boardMovesOf(g, level, r, c).length) return true;
+      }
+    }
+    return false;
+  }
+
+  // Снять одну фигуру стороны color (prefer — конкретная клетка)
+  _dropPiece(g, color, at) {
+    const e = g.engine;
+    if (at) { e.setPiece(at.r, at.c, null); return at; }
+    for (let r = 0; r < e.size; r++)
+      for (let c = 0; c < e.size; c++) {
+        const p = e.getPiece(r, c);
+        if (p && p.color === color) { e.setPiece(r, c, null); return { r, c, p }; }
+      }
+    return null;
+  }
+
+  breakDeadlock(g, level, label) {
+    if (!g || g.status !== 'playing') return true;
+    const e = g.engine;
+    const nm = (c) => (c === 'w' ? 'белые' : 'чёрные');
+    // Полное истребление лагеря — это не тупик, а победа. Проверять обязательно:
+    // само правило снимает фигуры и может снять лагерь целиком, а checkWinner
+    // в движке вызывается только из makeMove, не из setPiece.
+    const finishIfWiped = () => {
+      const wc = e.countPieces('w'), bc = e.countPieces('b');
+      if (wc === 0 || bc === 0) {
+        g.status = 'finished';
+        g.winner = wc === 0 ? 'b' : 'w';
+        this.addLog('🏁 ' + label + ': лагерь ' + nm(wc === 0 ? 'w' : 'b') +
+          ' истреблён — партия завершена. Победа: ' + nm(g.winner) + '.', 'log-rank');
+        return true;
+      }
+      return false;
+    };
+    if (finishIfWiped()) return false;
+    if (this.sideCanMove(g, level)) return true;
+    const color = e.turn;
+    const other = color === 'w' ? 'b' : 'w';
+    const nearEnemy = (r, c) => {
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (!dr && !dc) continue;
+          const rr = r + dr, cc = c + dc;
+          if (rr < 0 || cc < 0 || rr >= e.size || cc >= e.size) continue;
+          const q = e.getPiece(rr, cc);
+          if (q && q.color === other) return { r: rr, c: cc, p: q };
+        }
+      }
+      return null;
+    };
+    let removed = 0;
+    for (let attempt = 0; attempt < 12 && !this.sideCanMove(g, level); attempt++) {
+      // Застрявшие фигуры стороны в очереди
+      const stuck = [];
+      for (let r = 0; r < e.size; r++)
+        for (let c = 0; c < e.size; c++) {
+          const p = e.getPiece(r, c);
+          if (p && p.color === color && !this.boardMovesOf(g, level, r, c).length) stuck.push({ r, c, p });
+        }
+      if (!stuck.length) break;
+      // Взаимно: блокеры противника (до 2) + одна застрявшая фигура
+      const seen = {};
+      let blocked = 0;
+      for (const s of stuck) {
+        const b = nearEnemy(s.r, s.c);
+        if (b && !seen[b.r + ':' + b.c] && blocked < 2) {
+          seen[b.r + ':' + b.c] = true;
+          e.setPiece(b.r, b.c, null);
+          removed++;
+          blocked++;
+        }
+      }
+      const victim = stuck[Math.floor(Math.random() * stuck.length)];
+      e.setPiece(victim.r, victim.c, null);
+      removed++;
+      this.addLog('🪦 ' + label + ': тупик — у ' + nm(color) + ' нет ходов. ' +
+        'Взаимно снято фигур: ' + removed + ' (' + PIECES[victim.p.type].name + ' ' +
+        nm(color) + ' ' + this.sqName(victim.r, victim.c) + ').', 'log-match');
+    }
+    // Проверка истребления — ДО ветки «тупик разобран»: правило снимает фигуры
+    // и могло снять лагерь целиком, даже если противнику теперь есть чем ходить.
+    if (finishIfWiped()) return false;
+    if (this.sideCanMove(g, level)) {
+      this.addLog('▶ ' + label + ': тупик разобран, ход за ' + nm(color) + '.', 'log-rank');
+      return true;
+    }
+    // Ход так и не появился — партия завершается: кто не может ходить, тот проиграл
+    g.status = 'finished';
+    g.winner = other;
+    this.addLog('🏁 ' + label + ': у ' + nm(color) + ' нет ни одного хода — партия завершена. ' +
+      'Победа: ' + nm(other) + '.', 'log-rank');
+    return false;
+  }
+
   // Ролл между сторонами, которые могут ходить. sides — массив 'w'/'b'.
   // Возвращает { chosen, text } — победителя и текст для журнала.
   rollBetween(sides) {
@@ -4981,6 +5421,9 @@ class CosmicChess {
 
   // 36 ходов Смертных → по одному автоматическому ходу в каждом из
   // 6 Фантомных Миров. Сторону решает ролл, ход выбирает ИИ.
+  // Цепочка работает ВСЕГДА, в том числе в игре с ботами: если игрок
+  // выбрал другой уровень, Смертных водят боты и ходы копятся — фаза
+  // Кармы обязана сработать, иначе Боги останутся без ходов.
   triggerPhantomPhase() {
     this.addLog('🌀 36 ходов Смертных — Фантомные Миры делают ход!', 'log-rank');
     for (const pg of this.phantomGames) {
@@ -4992,6 +5435,7 @@ class CosmicChess {
 
   phantomAutoMove(pg) {
     const e = pg.engine;
+    if (!this.breakDeadlock(pg, 'phantom', 'Фантомный мир ' + pg.gameNum)) return;
     const sides = this.phantomMovableSides(pg);
     if (!sides.length) {
       this.addLog('[Фантомный мир ' + pg.gameNum + '] ходов нет ни у кого — пропуск.', 'log-match');
@@ -4999,8 +5443,10 @@ class CosmicChess {
     }
     const roll = this.rollBetween(sides);
     const chosen = roll.chosen;
-    // Игра с ботами: если ролл дал ход лагерю игрока — ходит сам игрок
-    if (this.botMode && chosen !== this.botCamp) {
+    // Игра с ботами: если ролл дал ход лагерю ИГРОКА (botCamp) И игрок
+    // играет на этом уровне — ходит сам игрок. На чужом уровне ход за
+    // лагерь игрока делает ИИ, иначе доска встанет (клик по ней закрыт).
+    if (this.botMode && this.botPlayerLevel('phantom') && chosen === this.botCamp) {
       e.turn = chosen;
       this.addLog('[Фантомный мир ' + pg.gameNum + '] ' + roll.text +
         ' — ваш ход: сходите фигурой на этой доске.', 'log-match');
@@ -5022,7 +5468,9 @@ class CosmicChess {
       this.addLog('[Фантомный мир ' + pg.gameNum + '] партия завершена! Победа: ' +
         (pg.winner === 'w' ? 'белые' : 'чёрные'), 'log-rank');
     }
-    // Каждые 8 ходов Фантомного мира → 1 ход на Уровне Богов
+    // Каждые 8 ходов Фантомного мира → 1 ход на Уровне Богов.
+    // Цепочка не прерывается: даже если игрок играет на другом уровне,
+    // ход Богов должен состояться (им его сделает ИИ).
     if (pg.status === 'playing' && pg.moveCount % 8 === 0) {
       this.godAutoMove(pg.gameNum);
     }
@@ -5030,16 +5478,23 @@ class CosmicChess {
 
   // 8 ходов Фантомного мира → 1 автоматический ход на Уровне Богов
   // (та же игра по номеру). Сторону решает ролл, ход выбирает ИИ.
+  // Ход на Уровне Богов, triggered каждые 8 ходов соответствующего Фантомного мира.
+  // gameNum — НОМЕР мира Кармы (1..6), а godGames/duelGames — массивы с индексами 0..5.
+  // Без вычета «-1» цепочка сдвигалась на одну доску вправо: мир 1 ходил за «Игру 2»,
+  // а мир 6 не ходил вообще (godGames[6] === undefined). Игра 1 не получала хода Богов никогда.
   godAutoMove(gameNum) {
     const gg = this.godGames[gameNum - 1];
-    if (!gg || gg.status !== 'playing') return;
+    if (!gg) return;
+    if (!this.breakDeadlock(gg, 'god', 'Игра ' + gg.gameNum)) return;
     const e = gg.engine;
     const sides = this.godMovableSides(gg);
     if (!sides.length) return;
     const roll = this.rollBetween(sides);
     const chosen = roll.chosen;
-    // Игра с ботами: если ролл дал ход лагерю игрока — ходит сам игрок
-    if (this.botMode && chosen !== this.botCamp) {
+    // Игра с ботами: если ролл дал ход лагерю ИГРОКА (botCamp) И игрок
+    // играет на Уровне Богов — ходит сам игрок. На чужом уровне ход за
+    // лагерь игрока делает ИИ, иначе доска встанет (клик по ней закрыт).
+    if (this.botMode && this.botPlayerLevel('god') && chosen === this.botCamp) {
       e.turn = chosen;
       this.addLog('[Игра ' + gameNum + '] ' + roll.text + ' — ваш ход на Уровне Богов.', 'log-match');
       return;
@@ -5106,7 +5561,10 @@ class CosmicChess {
     }
 
     const e = mg.engine;
-    const lmList = this.mortalLegalMoves || [];
+    // Легальные ходы — Set вместо .find() на каждой из 5184 клеток
+    const lmSet = new Set();
+    for (const m of (this.mortalLegalMoves || [])) lmSet.add(m.row * size + m.col);
+    const sel = this.mortalSelected;
     for (let r = 0; r < size; r++) {
       for (let c = 0; c < size; c++) {
         const cell = this._mortalEls.cells[r * size + c];
@@ -5114,38 +5572,48 @@ class CosmicChess {
         let cls = (r + c) % 2 === 0 ? 'light' : 'dark';
         let text = '';
         let color = '';
-        cell.title = '';
+        let title = '';
         if (piece) {
           text = PIECES[piece.type].symbol[piece.color];
           color = piece.color === 'w' ? '#ffffff' : '#a0a0ff';
           // Подсказка связи: наместник/свита ↔ их Бог
           if (piece.godId) {
             const god = godLabel(piece.godId);
-            cell.title = piece.type === 'K'
+            title = piece.type === 'K'
               ? 'Наместник ' + vicLabel(piece.owner) + ' → Бог: ' + god
               : 'Свита наместника ' + vicLabel(piece.owner) + ' → Бог: ' + god;
           }
         }
-        if (this.mortalSelected && this.mortalSelected.row === r && this.mortalSelected.col === c) cls += ' selected';
-        const lm = lmList.find(m => m.row === r && m.col === c);
+        if (sel && sel.row === r && sel.col === c) cls += ' selected';
+        const lm = lmSet.has(r * size + c);
         if (lm) cls += piece ? ' legal-capture' : ' legal-move';
         // Подсветка цепочки Кармы: цвет — по числу живых фигур Кармы
         const kcls = this.karmaClassForPiece(piece);
         if (kcls) cls += ' ' + kcls;
-        cell.className = 'cell ' + cls;
-        cell.textContent = text;
-        cell.style.color = color;
-        cell.style.textShadow = color ? '0 0 4px ' + color : '';
+        // Поклеточная дифферизация: DOM трогаем только при реальном изменении.
+        // Полный проход с записью className/textContent/style на 5184 клетках
+        // каждые полсекунды — главный источник лагов на телефоне.
+        const newCls = 'cell ' + cls;
+        if (cell._dCls !== newCls) { cell.className = newCls; cell._dCls = newCls; }
+        if (cell._dTxt !== text) { cell.textContent = text; cell._dTxt = text; }
+        if (cell._dCol !== color) { cell.style.color = color; cell._dCol = color; }
+        const ts = color ? '0 0 4px ' + color : '';
+        if (cell._dTs !== ts) { cell.style.textShadow = ts; cell._dTs = ts; }
+        if (cell._dTt !== title) { cell.title = title; cell._dTt = title; }
         if (duel) {
           // Ходить можно только своим кластером (наместник), когда очередь лагеря
           const mine = piece && piece.owner === this.myDuelOwner('mortal') &&
             mg.status === 'playing' && e.turn === piece.color;
-          if (mine || lm) {
-            cell.setAttribute('role', 'button');
-            cell.setAttribute('tabindex', '0');
-          } else {
-            cell.removeAttribute('role');
-            cell.removeAttribute('tabindex');
+          const interactive = !!(mine || lm);
+          if (cell._dRole !== interactive) {
+            if (interactive) {
+              cell.setAttribute('role', 'button');
+              cell.setAttribute('tabindex', '0');
+            } else {
+              cell.removeAttribute('role');
+              cell.removeAttribute('tabindex');
+            }
+            cell._dRole = interactive;
           }
         }
       }
@@ -5224,7 +5692,15 @@ class CosmicChess {
       this.mortalSelected = null; this.mortalLegalMoves = [];
       this.renderMortal(); return;
     }
+    // Тупик «фигуры есть, ходов нет» — разбираем и по клику игрока (hot-seat).
+    if (this.breakDeadlock(mg, 'mortal', 'Смертные')) this.renderMortal();
+    if (mg.status !== 'playing') { this.mortalSelected = null; this.mortalLegalMoves = []; this.renderMortal(); return; }
     const e = mg.engine;
+    // Игра с ботами: игрок ходит только на своём выбранном уровне
+    if (this.botMode && !this.botPlayerLevel('mortal')) {
+      this.mortalSelected = null; this.mortalLegalMoves = [];
+      this.renderMortal(); return;
+    }
     // Игра с ботами: игрок ходит своим лагерем и только в свою очередь
     if (this.botMode && e.turn !== this.botCamp) {
       this.mortalSelected = null; this.mortalLegalMoves = [];
@@ -5258,7 +5734,10 @@ class CosmicChess {
           }
         }
         this.renderMortal();
-        // Каждые 36 ходов Смертных — Фантомные Миры делают по ходу
+        // После каждого хода Смертных проверяем тупик: если у стороны в очереди
+        // нет ни одного хода, взаимно снимаем блокеры (иначе доска встаёт).
+        this.breakDeadlock(mg, 'mortal', 'Смертные');
+        // Каждый 36 ходов Смертных — Фантомные Миры делают по ходу
         if (mg.status === 'playing' && mg.moveCount > 0 && mg.moveCount % 36 === 0) {
           this.triggerPhantomPhase();
         }
@@ -5312,6 +5791,18 @@ class CosmicChess {
       '<br><b>Лобби противника (' + camp(mySide === 'host' ? 'w' : 'b') + '):</b> ' + fmt(oppSide);
   }
 
+  // Установка строки статуса с дифферизацией: renderAll идёт каждые 0.5 с,
+  // а текст меняется редко. Перезапись innerHTML каждый кадр — это teardown
+  // DOM и парсинг HTML дважды в секунду впустую; сравниваем строку и пишем
+  // только при реальном изменении.
+  _setBar(html) {
+    const bar = document.getElementById('status-bar');
+    if (!bar) return;
+    if (bar._barHtml === html) return;
+    bar._barHtml = html;
+    bar.innerHTML = html;
+  }
+
   renderStatus() {
     const bar = document.getElementById('status-bar');
     if (!bar) return;
@@ -5319,18 +5810,32 @@ class CosmicChess {
     const backTeam = document.getElementById('btn-back-team');
     if (backTeam) backTeam.classList.toggle('hidden', !(this.net && (this.net.mortalDuel || this.net.phantomDuel)));
     if (this.botMode) {
-      const mg = this.mortalGame;
-      const ph = mg && mg.status === 'playing' ? (mg.engine.turn === this.botCamp ? 'ваш ход' : 'ходит бот') : '';
-      bar.innerHTML = '<span class="status-turn">🤖 Игра с ботами · вы за ' +
-        (this.botCamp === 'w' ? 'Белых' : 'Чёрных') + (ph ? ' · ' + ph : '') + '</span>';
+      // Статус уровня, который выбрал игрок (botFocusLevel)
+      let ph = '';
+      let lvl = '';
+      if (this.botFocusLevel === 'god') {
+        lvl = 'Уровень Богов';
+        const your = (this.godGames || []).some(gg => gg && gg.status === 'playing' && gg.engine.turn === this.botCamp);
+        ph = your ? 'ваш ход' : 'ходит бот';
+      } else if (this.botFocusLevel === 'phantom') {
+        lvl = 'Карма';
+        const your = (this.phantomGames || []).some(pg => pg && pg.status === 'playing' && pg.engine.turn === this.botCamp);
+        ph = your ? 'ваш ход' : 'ходит бот';
+      } else {
+        lvl = this.botFocusLevel === 'mortal-only' ? 'Смертные' : 'Все три уровня';
+        const mg = this.mortalGame;
+        ph = mg && mg.status === 'playing' ? (mg.engine.turn === this.botCamp ? 'ваш ход' : 'ходит бот') : '';
+      }
+      this._setBar('<span class="status-turn">🤖 Игра с ботами · вы за ' +
+        (this.botCamp === 'w' ? 'Белых' : 'Чёрных') + ' · ' + lvl + (ph ? ' · ' + ph : '') + '</span>');
       return;
     }
     if (!this.netMode) {
       const mg = this.mortalGame;
       const playing = mg && mg.status === 'playing';
       const turnName = playing ? (mg.engine.turn === 'w' ? 'белые' : 'чёрные') : '';
-      bar.innerHTML = '<span class="status-turn">Одиночная игра · ходите обеими сторонами по очереди · ' +
-        'игра начинается с Уровня Смертных' + (playing ? ' · сейчас ходят ' + turnName : '') + '</span>';
+      this._setBar('<span class="status-turn">Одиночная игра · ходите обеими сторонами по очереди · ' +
+        'игра начинается с Уровня Смертных' + (playing ? ' · сейчас ходят ' + turnName : '') + '</span>');
       return;
     }
     const offline = (this.netMode === 'player' && this.net && !this.net.hostOnline)
@@ -5345,8 +5850,8 @@ class CosmicChess {
       const hostWins = all.filter(g => g.winner === 'b').length;
       const guestWins = all.filter(g => g.winner === 'w').length;
       const won = this.myDuelSide() === this.duelOver;
-      bar.innerHTML = '<span class="status-mate">ДУЭЛЬ ОКОНЧЕНА: ' + hostWins + ' — ' + guestWins + ' · ' +
-        (won ? 'победа вашего лагеря!' : 'победа соперника') + '</span>' + offline;
+      this._setBar('<span class="status-mate">ДУЭЛЬ ОКОНЧЕНА: ' + hostWins + ' — ' + guestWins + ' · ' +
+        (won ? 'победа вашего лагеря!' : 'победа соперника') + '</span>' + offline);
       return;
     }
     // Очерёдность: на каждой доске свой ход — белые → чёрные → белые…
@@ -5389,7 +5894,7 @@ class CosmicChess {
       }
     }
     if (!parts.length) parts.push('<span class="status-turn">Дуэль…</span>');
-    bar.innerHTML = parts.join(' · ') + offline;
+    this._setBar(parts.join(' · ') + offline);
   }
 
   addLog(message, className) {
@@ -5400,6 +5905,13 @@ class CosmicChess {
   renderLog() {
     const el = document.getElementById('event-log');
     if (!el) return;
+    // Дифферизация: renderAll вызывается каждые полсекунды, а журнал меняется
+    // редко. Пересборка innerHTML на 60 записей каждый кадр — это полный
+    // teardown DOM + парсинг HTML + 60 новых элементов дважды в секунду.
+    // Сигнатура по длине и первой записи ловит любое изменение журнала.
+    const sig = this.logs.length + '|' + (this.logs[0] ? this.logs[0].message : '');
+    if (el._logSig === sig) return;
+    el._logSig = sig;
     el.innerHTML = this.logs.map(l =>
       `<div class="log-entry ${l.className}"><span class="log-time">${l.time}</span>${l.message}</div>`
     ).join('');
@@ -5593,7 +6105,13 @@ class CosmicChess {
     if (!this.netMode) {
       const sg = (this.godGames || [])[gi];
       if (!sg || sg.status !== 'playing') { this.selected = null; this.legalMoves = []; return; }
+      // Тупик «фигуры есть, ходов нет» — разбираем по клику и здесь (hot-seat:
+      // боты за оба лагеря не ходят, доска встала бы намертво).
+      if (this.breakDeadlock(sg, 'god', 'Игра ' + (gi + 1))) this.renderGodGames();
+      if (sg.status !== 'playing') { this.selected = null; this.legalMoves = []; return; }
       const se = sg.engine;
+      // Игра с ботами: уровень Богов заморожен, если игрок выбрал другой уровень
+      if (this.botMode && !this.botPlayerLevel('god')) { this.selected = null; this.legalMoves = []; this.renderGodGames(); return; }
       // Игра с ботами: игрок ходит своим лагерем и только в свою очередь
       if (this.botMode && se.turn !== this.botCamp) { this.selected = null; this.legalMoves = []; this.renderGodGames(); return; }
       const sp = se.getPiece(row, col);

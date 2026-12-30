@@ -27,7 +27,19 @@ nul
 Thumbs.db
 desktop.ini
 
-# ══ Бинарники и установщики ══
+# Бинарники и Установщики
 *.exe
 *.msi
 *.zip
+
+# Ключи подписи и артефакты Android-сборки — НИКОГДА не коммитить
+*.keystore
+twa/android-keystore
+*.apk
+*.aab
+*.idsig
+twa/.gradle/
+twa/app/build/
+twa/build/
+_tmpout/
+msi_download.done

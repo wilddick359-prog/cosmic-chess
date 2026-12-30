@@ -176,11 +176,29 @@ def _static_response(path):
     return 200, headers, data
 
 
+def _assetlinks_response():
+    """Отдать /.well-known/assetlinks.json — файл проверки домена для TWA
+    (Google Play / Trusted Web Activity). Файл лежит в корне проекта."""
+    full = os.path.join(ns.ROOT, '.well-known', 'assetlinks.json')
+    if not os.path.isfile(full):
+        return 404, [('Content-Type', 'text/plain; charset=utf-8')], b'not found'
+    with open(full, 'rb') as f:
+        data = f.read()
+    return 200, [('Content-Type', 'application/json; charset=utf-8'),
+                 ('Content-Length', str(len(data))),
+                 ('Cache-Control', 'no-cache')], data
+
+
 def application(environ, start_response):
     """Точка входа WSGI (PythonAnywhere: from pa_wsgi import application)."""
     _ensure_cleanup()
     path = environ.get('PATH_INFO') or '/'
     method = (environ.get('REQUEST_METHOD') or 'GET').upper()
+
+    if path == '/.well-known/assetlinks.json':
+        status, headers, data = _assetlinks_response()
+        start_response('%d %s' % (status, HTTPStatus(status).phrase), headers)
+        return [data]
 
     if path.startswith('/api/'):
         try:

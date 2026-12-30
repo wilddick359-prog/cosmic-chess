@@ -26,6 +26,13 @@ body {
   font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
   min-height: 100vh;
   overflow-x: hidden;
+  /* Длинные неразрывные строки («Ферзь→Ладья→Офицер→Конь→Пешка», коды
+     лобби, подписи наместников) не переносятся по пробелам и уезжали за
+     правый край, из-за чего всю страницу приходилось прокручивать
+     влево-вправо. Разрешаем перенос по любому символу как страховку —
+     обычные слова при этом переносятся по-прежнему по пробелам. */
+  overflow-wrap: break-word;
+  word-wrap: break-word;
 }
 
 #stars { position: fixed; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
@@ -44,6 +51,8 @@ body {
   max-width: 1400px;
   margin: 0 auto;
   padding: 10px;
+  /* Любая вложенная доска/подпись не может растянуть документ шире окна. */
+  overflow-x: hidden;
 }
 
 #game-container.hidden { display: none; }
@@ -110,12 +119,16 @@ h1 {
   justify-content: center;
   font-size: 2em;
   cursor: pointer;
-  transition: all 0.2s;
+  /* transition: all 0.2s — УБРАНО. На доске 72x72 (5184 клетки) каждый
+     transition держал анимацию «all» и заставлял Safari пересчитывать
+     стили и композитировать слой при ЛЮБОМ изменении класса. Это был
+     главный остаточный источник лагов на iPhone. Плавность вернули только
+     маленьким доскам 8x8 (384 клетки) ниже — там она дешёвая. */
   position: relative;
   user-select: none;
 }
 
-.chess-board.large .cell { font-size: 2.2em; }
+.chess-board.large .cell { font-size: 2.2em; transition: background-color 0.15s; }
 .chess-board.medium .cell { font-size: 1.5em; }
 .chess-board.global .cell { font-size: 1.4em; }
 .chess-board.mortal .cell { font-size: calc(var(--mortal-base-cell, 16px) * var(--mortal-zoom, 1) * 0.82); }
@@ -164,8 +177,23 @@ h1 {
   display: inline-grid;
   grid-template-columns: auto auto;
   grid-template-rows: auto auto;
+  /* Рамка с координатами шире самой доски (ранги слева + доска). На узком
+     экране она не должна растягивать документ: max-width:100% + min-width:0
+     у колонок позволяют доске сжиматься вместо того, чтобы вылезать за край
+     и заставлять прокручивать страницу влево-вправо. */
+  max-width: 100%;
+  min-width: 0;
 }
-.board-frame > .chess-board { grid-column: 2; grid-row: 1; }
+.board-frame > .chess-board { grid-column: 2; grid-row: 1; max-width: 100%; }
+.board-frame > .coord-ranks,
+.board-frame > .coord-files { min-width: 0; overflow: hidden; }
+/* Доска Смертных — исключение. Она намеренно шире экрана (72 клетки) и
+   прокручивается внутри собственного окна камеры .mortal-board-scroll
+   (overflow: auto). Ограничение max-width:100% из правил выше обрезало бы
+   правые колонки необратимо — у .chess-board стоит overflow:hidden, и до
+   них нельзя было ни докрутить, ни нажать. Снимаем ограничение только здесь. */
+.mortal-board-scroll > .board-frame,
+.mortal-board-scroll .chess-board { max-width: none; }
 .coord-ranks {
   grid-column: 1;
   grid-row: 1;
@@ -222,7 +250,11 @@ h1 {
   box-shadow: inset 0 0 10px rgba(255, 60, 60, 0.6);
 }
 
-.cell:hover { background: rgba(100, 100, 255, 0.3); }
+/* :hover только там, где есть настоящий курсор. На тач-экранах iOS
+   «залипший» hover заставлял перерисовывать клетку после каждого тапа. */
+@media (hover: hover) {
+  .cell:hover { background: rgba(100, 100, 255, 0.3); }
+}
 
 .cell.selected {
   background: rgba(255, 215, 0, 0.4) !important;
@@ -280,7 +312,7 @@ h1 {
 .rank-bar > div { height: 100%; background: linear-gradient(90deg, #ffd700, #ff8c00); }
 
 .matches-container { display: flex; justify-content: center; gap: 15px; flex-wrap: wrap; }
-.match-board-wrapper { text-align: center; }
+.match-board-wrapper { text-align: center; max-width: 100%; min-width: 0; }
 .match-title { font-size: 0.85em; margin-bottom: 5px; color: #aaccff; }
 .match-status { font-size: 0.75em; margin-top: 5px; color: #888; }
 
@@ -1038,10 +1070,72 @@ h1 {
 }
 
 @media (max-width: 900px) {
-  .chess-board.large { grid-template-columns: repeat(8, 40px); grid-template-rows: repeat(8, 40px); }
-  .chess-board.large .cell { font-size: 1.6em; }
-  .chess-board.global { grid-template-columns: repeat(18, 18px); grid-template-rows: repeat(18, 18px); }
-  .chess-board.global .cell { font-size: 0.9em; }
-  /* На узких экранах базовая клетка Смертных меньше (зум поверх — через --mortal-zoom) */
-  :root { --mortal-base-cell: 11px; }
+  /* ── ПРОИЗВОДИТЕЛЬНОСТЬ НА ТЕЛЕФОНАХ ────────────────────────────────
+     Всё, что ниже, дорого растроваться на iPhone и почти не заметно
+     на маленьком экране. Убираем самые тяжёлые эффекты.               */
+
+  /* Бесконечные CSS-анимации: звёзды и заголовок держат GPU загруженным
+     всю игру. На телефоне звёзды остаются статичными, заголовок — без
+     покачивания (transform-анимация градиентного текста перерисовывает
+     весь h1 каждый кадр). */
+  .star { animation: none; }
+  h1 { animation: none; }
+
+  /* Тень доски 0 0 30px — размытие по контуру элемента 72x72 (≈800x800px).
+     Такая растровая операция повторяется при каждой перерисовке доски. */
+  .chess-board { box-shadow: none; }
+
+  /* Внутренние тени подсветки Кармы: до 384 клеток на доске Смертных.
+     Цвет фона остаётся — подсветка цепочки по-прежнему видна. */
+  .cell.karma-yellow, .cell.karma-blue,
+  .cell.karma-white, .cell.karma-red { box-shadow: none; }
+
+  /* Свечение фигур на доске 72x72: text-shadow ставится JS инлайн-стилем,
+     поэтому переопределяем через !important. На 384 фигурах размытый
+     текст — одна из самых дорогих операций при прокрутке доски. */
+  .chess-board.mortal .cell { text-shadow: none !important; }
+
+  /* Пульсация выделенной клетки (transform: scale) на телефоне только
+     размывает мелкую клетку — оставляем статичную подсветку. */
+  .cell.selected { animation: none; }
+
+  /* ── ШИРИНА ПОД ЭКРАН ───────────────────────────────────────────────
+     Доски были заданы фиксированными пикселями (large 8×40px = 320px,
+     плюс колонка рангов ~20px и рамка), поэтому на узком iPhone они не
+     влезали и резались справа — рядами h и файлами. Переводим размер
+     клетки в fr: доска всегда ровно 100% доступной ширины, что бы ни
+     был за экран. min() с 55px не даёт доскам раздуться на планшете.  */
+  .chess-board.large {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    grid-template-rows: repeat(8, minmax(0, 1fr));
+    width: 100%;
+    /* Соотношение 1:1 — клетки остаются квадратными на любой ширине. */
+    aspect-ratio: 1 / 1;
+  }
+  .match-board-wrapper { width: 100%; max-width: min(100%, 420px); }
+  /* Кегль фигур следует за размером клетки, иначе символ вылезает за границы. */
+  .chess-board.large .cell { font-size: min(7.2vw, 30px); }
+  .chess-board.global {
+    grid-template-columns: repeat(18, minmax(0, 1fr));
+    grid-template-rows: repeat(18, minmax(0, 1fr));
+    width: 100%;
+    aspect-ratio: 1 / 1;
+  }
+  .chess-board.global .cell { font-size: min(3.4vw, 16px); }
+
+  /* Подписи уровней: длинные предложения не должны растягивать колонку. */
+  .level-title { font-size: 1em; gap: 6px; }
+  .level-badge { font-size: 0.65em; max-width: 100%; }
+  .mortal-hint { font-size: 0.78em; }
+
+  /* Доска Смертных: окно камеры не шире экрана. */
+  .mortal-board-scroll { max-width: 100%; }
+}
+
+/* Очень узкие экраны (iPhone SE / mini, 320–360px): доска 8×8 должна
+   влезть даже вместе с колонкой рангов и рамкой. */
+@media (max-width: 380px) {
+  .chess-board.large .cell { font-size: min(6.6vw, 26px); }
+  .level-title { font-size: 0.92em; }
+  .mortal-hint { display: none; }
 }

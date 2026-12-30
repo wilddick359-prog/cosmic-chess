@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Космические Шахматы</title>
+<link rel="manifest" href="manifest.json?v=1">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?v=1">
+<link rel="apple-touch-icon" href="icon-192.png?v=1">
+<meta name="theme-color" content="#05051a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="style.css?v=62">
+</head>
+<body style="background:#05051a;color:#e0e0ff;">
+
+<div id="boot-marker" style="position:fixed;top:0;left:0;width:100%;padding:14px;text-align:center;background:#1a1a4e;color:#ffd700;font:bold 16px sans-serif;z-index:9999;">
+  ЗАГРУЗКА КОСМИЧЕСКИХ ШАХМv58…
+</div>
+
+<div id="stars"></div>
+
+<div id="game-container" class="hidden">
+  <h1>КОСМИЧЕСКИЕ ШАХМАТЫ</h1>
+  <p class="subtitle">Шесть Игр Уровня Богов. Одна судьба.</p>
+
+  <div id="status-bar">
+    <span class="status-turn">Загрузка...</span>
+  </div>
+
+  <div id="duel-roster" class="hidden"></div>
+
+  <div id="pass-panel" class="hidden"></div>
+
+  <div id="controls">
+    <button id="btn-menu">Главное меню</button>
+    <button id="btn-new">Новая Игра</button>
+    <button id="btn-back-team" class="hidden">Вернуться в команду</button>
+  </div>
+
+  <div class="level-section" id="god-games-level">
+    <div class="level-title">
+      <span class="level-badge badge-god">УРОВЕНЬ БОГОВ — 6 ИГР</span>
+      <span>С чистого листа: по 4 фигуры с каждой стороны. В одиночной игре ходят оба лагеря по очереди.</span>
+      <button class="menu-btn bot-start" data-level="god">🤖 Играть с ботами</button>
+    </div>
+    <div class="matches-container" id="god-games-container"></div>
+  </div>
+
+  <div class="level-section" id="phantom-level">
+    <div class="level-title">
+      <span class="level-badge badge-phantom">УРОВЕНЬ ФАНТОМНЫХ МИРОВ — КАРМА</span>
+      <span>6 стандартных шахматных партий. Каждый Бог привязан к 4 фигурам-карме (2x2 квадрат). Срубите всю Карму — Бог падает!</span>
+      <button class="menu-btn bot-start" data-level="phantom">🤖 Играть с ботами</button>
+    </div>
+    <div class="matches-container" id="phantom-games-container"></div>
+  </div>
+
+  <div class="level-section" id="mortal-level">
+    <div class="level-title">
+      <span class="level-badge badge-mortal">УРОВЕНЬ ОБЫЧНЫХ СМЕРТНЫХ — ЕДИНАЯ ИГРА 72x72</span>
+      <span>48 королей-наместников Богов (по 24 за сторону). Каждый — ядро кластера из 6 фигур. Когда наместник пал — его свита лишается благословения и понижается в звании: Ферзь→Ладья→Офицер→Конь→Пешка.</span>
+      <button class="menu-btn bot-start" data-level="mortal">🤖 Играть с ботами</button>
+    </div>
+    <div class="mortal-controls">
+      <button id="mortal-zoom-out" class="mortal-ctl" title="Уменьшить">−</button>
+      <span id="mortal-zoom-label" class="mortal-zoom-label">100%</span>
+      <button id="mortal-zoom-in" class="mortal-ctl" title="Увеличить">+</button>
+      <button id="mortal-zoom-fit" class="mortal-ctl" title="Показать всю доску целиком">⛶ Вся доска</button>
+      <span class="mortal-hint">Зажми ЛКМ и тяни — перемещение поля · Ctrl+колесо — зум · колесо — прокрутка</span>
+    </div>
+    <div class="mortal-board-scroll" id="mortal-board-holder"></div>
+    <div class="match-status" id="mortal-status"></div>
+  </div>
+
+  <div id="event-log"></div>
+</div>
+
+<div id="main-menu" class="hidden">
+  <div id="menu-panel">
+    <h2>КОСМИЧЕСКИЕ ШАХМАТЫ</h2>
+    <p class="menu-sub">Выберите режим</p>
+    <button class="menu-btn" id="menu-classic">Классическая партия</button>
+    <button class="menu-btn" id="menu-bots">Игра с ботами</button>
+    <button class="menu-btn" id="menu-network">Сетевая игра</button>
+    <button class="menu-btn" id="menu-rules">Правила</button>
+    <div id="menu-info">
+      <p>Шесть игр Уровня Богов на одинаковых досках 8x8, по 4 фигуры с каждой стороны.</p>
+      <p>Уровень Фантомных Миров: 6 стандартных шахматных партий. Каждый Бог привязан к 4 фигурам-карме.</p>
+      <p>Уровень Обычных Смертных: единая игра на доске 72x72 — 48 королей-наместников Богов.</p>
+      <p>Одиночная игра: все три уровня играбельны — ходите обеими сторонами по очереди. Игра начинается с Уровня Смертных.</p>
+      <p>Игра с ботами: кнопка «🤖 Играть с ботами» есть на каждом уровне и в меню — боты ведут лагерь-противника на всех трёх уровнях (Боги + Карма + Смертные).</p>
+      <p>Сетевая игра: лобби на 24 слота — каждую фигуру ведёт живой человек.</p>
+    </div>
+  </div>
+</div>
+
+<div id="net-lobby" class="hidden">
+  <div id="net-panel">
+    <h2>СЕТЕВАЯ ИГРА</h2>
+
+    <div id="net-choose">
+      <p class="net-sub">Лобби на 24 слота: по 4 фигуры в каждой из 6 Игр Уровня Богов. Каждую фигуру ведёт живой человек. Соберите лобби и вызовите лобби-оппонента в дуэль.</p>
+      <input id="net-nick-input" maxlength="20" placeholder="Ваш никнейм">
+      <button class="menu-btn" id="net-create">Создать лобби</button>
+      <div class="net-or">— или присоединиться к существующему —</div>
+      <div id="net-lobby-list"></div>
+      <div class="net-or">— или введите код лобби —</div>
+      <input id="net-code-input" maxlength="6" placeholder="КОД" autocomplete="off">
+      <button class="menu-btn" id="net-join" disabled>Войти в лобби</button>
+      <div class="net-error-msg" id="net-error"></div>
+      <div class="net-or">— или соберите КОМАНДУ СМЕРТНЫХ —</div>
+      <div id="mortal-team-view"></div>
+      <div class="net-or">— или соберите КОМАНДУ ФАНТОМНЫХ МИРОВ —</div>
+      <div id="phantom-team-view"></div>
+      <button class="menu-btn net-back" id="net-back">Назад в меню</button>
+    </div>
+
+    <div id="net-room-view" class="hidden">
+      <div id="net-code-big"></div>
+      <div class="net-status" id="net-room-status">Подключение…</div>
+      <div id="net-mortal-link"></div>
+      <div id="net-phantom-link"></div>
+      <div id="net-slots"></div>
+      <button class="menu-btn" id="net-fill-bots">Добавить ботов в пустые слоты</button>
+      <button class="menu-btn start-game" id="net-start-game">Начать Игру!!!</button>
+      <button class="menu-btn hidden" id="net-find-opponent">Найти лобби-оппонента</button>
+      <div class="net-lan" id="net-lan-hint"></div>
+      <div class="net-error-msg" id="net-error-room"></div>
+      <button class="menu-btn net-back" id="net-back-room">Назад в меню</button>
+    </div>
+
+    <div id="net-opponent-view" class="hidden">
+      <p class="net-sub">Выберите готовое лобби-оппонента для вызова в дуэль:</p>
+      <div id="net-opponent-list"></div>
+      <div class="net-error-msg" id="net-error-opp"></div>
+      <button class="menu-btn net-back" id="net-back-opp">Назад</button>
+    </div>
+  </div>
+</div>
+
+<div id="bot-choose" class="hidden">
+  <div id="bot-choose-panel">
+    <h2>🤖 ИГРА С БОТАМИ</h2>
+    <div id="bot-camp-step">
+      <p class="menu-sub">Боты играют противника на всех трёх уровнях: Боги + Карма + Смертные. Вы ходите за свой лагерь на всех уровнях.</p>
+      <p class="menu-sub">За какой лагерь играете?</p>
+      <button class="menu-btn" id="bot-camp-w">♔ Играть за Белых</button>
+      <button class="menu-btn" id="bot-camp-b">♚ Играть за Чёрных</button>
+    </div>
+    <div id="bot-level-step" class="hidden">
+      <p class="menu-sub">На каком уровне играете? Остальные уровни боты доведут сами.</p>
+      <button class="menu-btn" id="bot-level-mortal">♟ Уровень Обычных Смертных (72x72)</button>
+      <button class="menu-btn" id="bot-level-phantom">👻 Уровень Кармы (Фантомные миры)</button>
+      <button class="menu-btn" id="bot-level-god">⚡ Уровень Богов</button>
+      <button class="menu-btn" id="bot-level-full">🌌 Полная игра — все три уровня</button>
+      <button class="menu-btn net-back" id="bot-level-back">← Назад: выбор лагеря</button>
+    </div>
+    <button class="menu-btn net-back" id="bot-choose-cancel">Отмена</button>
+  </div>
+</div>
+
+<div id="rules-screen" class="hidden">
+  <div id="rules-panel">
+    <h2>ПРАВИЛА</h2>
+    <div id="rules-text">
+      <p class="rules-lead">Онлайн РеалТайм стратегия Космические Шахматы суть...</p>
+      <p>На уровне Богов каждый Б связан с уровнем Фантомных Миров... В Фантомных Мирах каждый Б отвечает за 4 фигуры его карму и эти 4 фигуры отвечают за этого Б... Если Б пал то эти 4 фигуры на уровне Фантомных Миров убираются с доски... То есть прикрытые этими фигурами фигуры остаются без прикрытия... И соответственно если срубают все 4 фигуры которые отвечают за Б сшибают всю Карму... Б убирается с поля... Когда Карму сносят, Бог падает — его наместник падает тоже, и его подопечные 5 фигур понижаются в звании.</p>
+      <p>А на уровне Обычных Смертных каждый Б связан с кластером из 6 фигур... В каждом кластер из 6 фигур есть король который напрямую связан с Б и является его наместником среди Смертных и пока Б жив на эти 5 фигур от короля распространяется Божественное Благословение... Когда Б падает падает король и те 5 фигур с которыми он связан лишаются Божественного Благословения - понижаются в звании по Шахматной Иерархии... Ферзь становится Ладьяй... Ладья - Офицером... Офицер - Конём... Конь - Пешкой... Пешка не понижается...</p>
+      <p>Это не все правила но этого для начала понимания хватит</p>
+      <p class="rules-lead">ПАСС / Я ХОЧУ ХОДИТЬ — на всех трёх уровнях</p>
+      <p>Всем игрокам которые могут ходить даётся право выбора — ходить или Пасс... На решение даётся 5 секунд... Не нажал ничего — автоматически Пасс...</p>
+      <p>Если несколько игроков хотят ходить — они роллятся между собой костью 1..6... У кого больше — тот и ходит...</p>
+      <p>Если никто не хочет ходить — тоже ролл... но между всеми кто может ходить...</p>
+      <p>Если у нескольких совпало одинаковое максимальное значение — эти игроки роллятся между собой... Остальные остаются в предыдущем туре и в ролле больше не участвуют...</p>
+      <p>Победитель ролла делает ход за 5 секунд... Не сходил за 5 секунд — ход за тебя делает ИИ...</p>
+      <p>Ходить в начале игры начинают с уровня Смертных...</p>
+      <p>Кто первый ходит — Чёрные или Белые — тоже решается АВТОРОЛЛОМ... бросок кости 1..6, при равенстве переброс...</p>
+      <p>Все броски только АВТОРОЛЛОМ — вписывать никаких команд не нужно...</p>
+      <p>Каждые 36 ходов на Уровне Обычных Смертных ходит 1 фигура на уровне Фантомных Миров... Каждые 8 ходов на уровне Фантомных Миров ходит 1 раз фигура на Уровне Богов</p>
+      <p>Кто ходит на Фантомном уровне и на Уровне Богов — решает РОЛЛ: обе стороны, которые могут ходить, бросают кость 1..6; у кого больше — тот и ходит (при равенстве — переброс). Ход выбирает ИИ.</p>
+      <p>Всего 48 Богов по 24 за каждую сторону...</p>
+      <p>На уровне Фантомных Миров обычная стандартная Шахматная Партия... Без шахов и матов — только полный сруб. Рокировка разрешена — на выбор короля (ладья не может инициировать).</p>
+      <p>Всего 6 игр на уровне Богов и соответственно 6 игр на уровне Фантомных Миров...</p>
+      <p>Одна большая игра - уровень Обычных Смертных - доска 72x72 для 48 королей наместников Богов среди Смертных</p>
+      <p class="rules-lead">Уровень Богов — единые правила для ВСЕХ 6 игр</p>
+      <p>ВСЕГО 6 игр на Уровне Богов: Игра 1, Игра 2, Игра 3, Игра 4, Игра 5, Игра 6. Все созданы с чистого листа на одинаковых досках 8x8.</p>
+      <p>В каждой игре по 4 фигуры с каждой стороны: Ферзь, Ладья, Конь, Офицер — без королей и пешек. Чёрный лагерь внизу, белый наверху. Игра идёт до полного истребления противника.</p>
+      <p>В одиночной игре доски играбельны: ходите обеими сторонами по очереди. Автоматические ходы по цепочке (Смертные → Карма → Боги) работают по расписанию: каждые 36 ходов Смертных и каждые 8 ходов Кармы.</p>
+      <p>Фигуры чёрного лагеря — синеватые, белого — белые.</p>
+    </div>
+    <button class="menu-btn" id="rules-back">Назад в меню</button>
+  </div>
+</div>
+
+<script src="engine.js?v=60"></script>
+<script src="game.js?v=67"></script>
+
+<script>
+window.addEventListener('DOMContentLoaded', function () {
+  var out = [], pass = 0, fail = 0;
+  function check(name, cond, extra) {
+    if (cond) { pass++; out.push('  PASS ' + name); }
+    else { fail++; out.push('  FAIL ' + name + (extra ? ' :: ' + extra : '')); }
+  }
+  function stopTimer() { if (game && game._botTimer) { clearInterval(game._botTimer); game._botTimer = null; } }
+
+  // Собрать все фигуры доски в список {r, c, p}
+  function allPieces(e) {
+    var list = [];
+    for (var r = 0; r < e.size; r++)
+      for (var c = 0; c < e.size; c++) {
+        var p = e.getPiece(r, c);
+        if (p) list.push({ r: r, c: c, p: p });
+      }
+    return list;
+  }
+  // Все фигуры с данным godId на доске e
+  function byGod(e, godId) {
+    return allPieces(e).filter(function (x) { return x.p.godId === godId; });
+  }
+
+  try {
+    // ===== НОВАЯ ПОЛНАЯ ИГРА: все три уровня =====
+    game.newGame();
+    stopTimer();
+    check('режим: не бот, не сеть', !game.botMode && !game.netMode);
+
+    // ----- 1. Реестр Богов -----
+    check('реестр: 48 Богов', GOD_LIST.length === 48, String(GOD_LIST.length));
+    check('реестр: 24 белых + 24 чёрных',
+          GOD_LIST.filter(function (g) { return g.color === 'w'; }).length === 24 &&
+          GOD_LIST.filter(function (g) { return g.color === 'b'; }).length === 24);
+
+    // ----- 2. УРОВЕНЬ БОГОВ: 6 досок × 8 фигур, у каждой свой godId -----
+    var godPieces = [];
+    for (var gi = 0; gi < game.godGames.length; gi++) {
+      var gg = game.godGames[gi];
+      var gp = allPieces(gg.engine);
+      check('боги: Игра ' + (gi + 1) + ' — 8 фигур', gp.length === 8, String(gp.length));
+      for (var k = 0; k < gp.length; k++) godPieces.push(gp[k].p);
+    }
+    check('боги: всего 48 фигур на 6 досках', godPieces.length === 48, String(godPieces.length));
+    var godIdsOnBoard = {};
+    var dupGod = 0, noId = 0;
+    for (var i = 0; i < godPieces.length; i++) {
+      if (!godPieces[i].godId) { noId++; continue; }
+      if (godIdsOnBoard[godPieces[i].godId]) dupGod++;
+      godIdsOnBoard[godPieces[i].godId] = true;
+    }
+    check('боги: у каждой фигуры есть godId', noId === 0, String(noId));
+    check('боги: godId не повторяются', dupGod === 0, String(dupGod));
+    check('боги: на доске ровно 48 уникальных godId', Object.keys(godIdsOnBoard).length === 48,
+          String(Object.keys(godIdsOnBoard).length));
+    // Бог стоит на СВОЁЙ доске: godId «g{N}...» → Игра N
+    var wrongBoard = 0;
+    for (var b = 0; b < game.godGames.length; b++) {
+      var bp = allPieces(game.godGames[b].engine);
+      for (var q = 0; q < bp.length; q++) {
+        var m = /^g(\d)/.exec(bp[q].p.godId || '');
+        if (!m || parseInt(m[1], 10) !== b + 1) wrongBoard++;
+      }
+    }
+    check('боги: каждый Бог стоит на своей доске (g{N} → Игра N)', wrongBoard === 0, String(wrongBoard));
+
+    // ----- 3. УРОВЕНЬ КАРМЫ: у каждого Бога ровно 4 фигуры Кармы -----
+    check('карма: 6 Фантомных миров', game.phantomGames.length === 6);
+    var kc = game.karmaCounts();
+    check('карма: karmaCounts покрывает все 48 Богов', Object.keys(kc).length === 48, String(Object.keys(kc).length));
+    var kcMin = 99, kcMax = -1, kcBad = [];
+    for (var g2 = 0; g2 < GOD_LIST.length; g2++) {
+      var n = kc[GOD_LIST[g2].id];
+      if (n < kcMin) kcMin = n;
+      if (n > kcMax) kcMax = n;
+      if (n !== 4) kcBad.push(GOD_LIST[g2].id + '=' + n);
+    }
+    check('карма: у каждого Бога ровно 4 фигуры Кармы', kcBad.length === 0, kcBad.slice(0, 6).join(','));
+    check('карма: min=4 max=4', kcMin === 4 && kcMax === 4, kcMin + '/' + kcMax);
+    // Всего фигур Кармы = 192 (6 досок × 32)
+    var karmaTotal = 0;
+    for (var pi = 0; pi < game.phantomGames.length; pi++) karmaTotal += allPieces(game.phantomGames[pi].engine).length;
+    check('карма: всего 192 фигуры на 6 досках', karmaTotal === 192, String(karmaTotal));
+    // Карма каждого Бога лежит на его мире: godId «g{N}...» → мир N
+    var karmaWrongWorld = 0;
+    for (var pi2 = 0; pi2 < game.phantomGames.length; pi2++) {
+      var kp = allPieces(game.phantomGames[pi2].engine);
+      for (var q2 = 0; q2 < kp.length; q2++) {
+        var m2 = /^g(\d)/.exec(kp[q2].p.godId || '');
+        if (!m2 || parseInt(m2[1], 10) !== pi2 + 1) karmaWrongWorld++;
+      }
+    }
+    check('карма: Карма каждого Бога на своём мире', karmaWrongWorld === 0, String(karmaWrongWorld));
+    // Явная проверка по каждому миру 1..6 (в обе стороны):
+    //  a) на доске N нет чужой Кармы (все godId начинаются с g{N});
+    //  b) у каждого из 8 Богов игры N ровно 4 фигуры Кармы ИМЕННО на доске N.
+    for (var pn = 1; pn <= 6; pn++) {
+      var pgn = game.phantomGames[pn - 1];
+      var foreign = 0, missing = 0, detail = [];
+      var piecesN = allPieces(pgn.engine);
+      for (var fn = 0; fn < piecesN.length; fn++) {
+        var gidN = piecesN[fn].p.godId || '';
+        if (gidN.charAt(0) !== 'g' || parseInt(gidN.charAt(1), 10) !== pn) { foreign++; detail.push(gidN); }
+      }
+      for (var gn = 0; gn < GOD_LIST.length; gn++) {
+        var godN = GOD_LIST[gn];
+        if (godN.game !== pn) continue;
+        var cntN = pgn.countKarma(godN.id);
+        if (cntN !== 4) { missing++; detail.push(godN.name + '=' + cntN); }
+      }
+      check('карма: доска ' + pn + ' — только Карма Богов игры ' + pn + ' (чужой: ' + foreign + ', некомплект: ' + missing + ')',
+            foreign === 0 && missing === 0, detail.slice(0, 5).join(','));
+    }
+    // Карма 2x2: 4 фигуры одного Бога стоят в одном 2x2 квадрате
+    var karmaNotSquare = 0;
+    for (var pi3 = 0; pi3 < game.phantomGames.length; pi3++) {
+      var e3 = game.phantomGames[pi3].engine;
+      for (var g3 = 0; g3 < GOD_LIST.length; g3++) {
+        var god = GOD_LIST[g3];
+        if (god.game !== pi3 + 1) continue;
+        var cells = byGod(e3, god.id);
+        if (cells.length !== 4) { karmaNotSquare++; continue; }
+        var rs = cells.map(function (x) { return x.r; }), cs = cells.map(function (x) { return x.c; });
+        var rMin = Math.min.apply(null, rs), rMax = Math.max.apply(null, rs);
+        var cMin = Math.min.apply(null, cs), cMax = Math.max.apply(null, cs);
+        if (rMax - rMin !== 1 || cMax - cMin !== 1) karmaNotSquare++;
+      }
+    }
+    check('карма: 4 фигуры каждого Бога — в одном 2x2 квадрате', karmaNotSquare === 0, String(karmaNotSquare));
+    // Цвет Кармы соответствует типу фигуры (KARMA_SQUARES)
+    var karmaTypeBad = 0;
+    for (var pi4 = 0; pi4 < game.phantomGames.length; pi4++) {
+      var e4 = game.phantomGames[pi4].engine;
+      for (var g4 = 0; g4 < GOD_LIST.length; g4++) {
+        var god4 = GOD_LIST[g4];
+        if (god4.game !== pi4 + 1) continue;
+        var cells4 = byGod(e4, god4.id);
+        for (var z = 0; z < cells4.length; z++) {
+          if (karmaGodTypeForCol(cells4[z].c) !== god4.type) karmaTypeBad++;
+        }
+      }
+    }
+    check('карма: тип фигуры соответствует типу Бога (KARMA_SQUARES)', karmaTypeBad === 0, String(karmaTypeBad));
+
+    // ----- 4. УРОВЕНЬ СМЕРТНЫХ: 48 наместников + свиты по 6 -----
+    var me = game.mortalGame.engine;
+    check('смертные: доска 72x72', me.size === 72);
+    var kings = allPieces(me).filter(function (x) { return x.p.type === 'K'; });
+    check('смертные: 48 королей-наместников', kings.length === 48, String(kings.length));
+    var vicSeen = {}, vicDup = 0;
+    for (var kk = 0; kk < kings.length; kk++) {
+      if (!kings[kk].p.godId) continue;
+      if (vicSeen[kings[kk].p.godId]) vicDup++;
+      vicSeen[kings[kk].p.godId] = kings[kk].p.owner;
+    }
+    check('смертные: у каждого наместника свой Бог (без дублей)', vicDup === 0, String(vicDup));
+    check('смертные: 48 уникальных godId у наместников', Object.keys(vicSeen).length === 48,
+          String(Object.keys(vicSeen).length));
+    // Свитa каждого наместника = 6 фигур (K + Q + R + B + N + P)
+    var suiteBad = [];
+    for (var vk = 0; vk < kings.length; vk++) {
+      var owner = kings[vk].p.owner;
+      var suite = allPieces(me).filter(function (x) { return x.p.owner === owner; });
+      var types = suite.map(function (x) { return x.p.type; }).sort().join('');
+      if (types !== 'KQRBNP'.split('').sort().join('')) suiteBad.push(owner + ':' + types);
+    }
+    check('смертные: свита каждого наместника = 6 фигур (K,Q,R,B,N,P)', suiteBad.length === 0,
+          suiteBad.slice(0, 4).join(' '));
+    check('смертные: всего 288 фигур (48 × 6)', allPieces(me).length === 288, String(allPieces(me).length));
+    // Связь Бог↔Наместник строго 1:1 (таблица)
+    var bind = validateGodViceroyBinding();
+    check('связь: таблица Бог↔Наместник валидна', bind.ok, bind.problems.slice(0, 3).join('; '));
+    var board = validateMortalBoardBinding(game.mortalGame);
+    check('связь: фактическая доска 72x72 валидна', board.ok, board.problems.slice(0, 3).join('; '));
+    var camps = validateGodViceroyCamps(game.godGames, game.mortalGame);
+    check('связь: лагеря совпадают в обе стороны', camps.ok, camps.problems.slice(0, 3).join('; '));
+
+    // ----- 5. ЕДИНАЯ ЦЕПОЧКА: у каждого Бога один и тот же godId на всех 3 уровнях -----
+    var chainBroken = [];
+    for (var g5 = 0; g5 < GOD_LIST.length; g5++) {
+      var gid = GOD_LIST[g5].id;
+      // Бог на уровне Богов
+      var onGodLevel = false;
+      for (var gg5 = 0; gg5 < game.godGames.length; gg5++) {
+        if (byGod(game.godGames[gg5].engine, gid).length === 1) onGodLevel = true;
+      }
+      // Карма на уровне Кармы
+      var onKarma = byGod(game.phantomGames[GOD_LIST[g5].game - 1].engine, gid).length === 4;
+      // Наместник на уровне Смертных
+      var vicCells = byGod(me, gid).filter(function (x) { return x.p.type === 'K'; });
+      var onMortal = vicCells.length === 1;
+      // Свита того же наместника тоже несёт godId
+      var vicOwner = onMortal ? vicCells[0].p.owner : null;
+      var suiteLinked = vicOwner ? allPieces(me).filter(function (x) { return x.p.owner === vicOwner && x.p.godId === gid; }).length === 6 : false;
+      if (!onGodLevel || !onKarma || !onMortal || !suiteLinked) {
+        chainBroken.push(gid + ' god=' + onGodLevel + ' karma=' + onKarma + ' vic=' + onMortal + ' suite=' + suiteLinked);
+      }
+    }
+    check('цепочка: у всех 48 Богов godId совпадает на всех 3 уровнях', chainBroken.length === 0,
+          chainBroken.slice(0, 3).join(' | '));
+
+    // ----- 6. ПОДСВЕТКА КАРМЫ на всех трёх уровнях -----
+    check('подсветка: 4 Кармы → жёлтый', game.karmaClassFor(4) === 'karma-yellow');
+    check('подсветка: 3 Кармы → синий', game.karmaClassFor(3) === 'karma-blue');
+    check('подсветка: 2 Кармы → белый', game.karmaClassFor(2) === 'karma-white');
+    check('подсветка: 1 Карма → красный', game.karmaClassFor(1) === 'karma-red');
+    check('подсветка: 0 Кармы → нет', game.karmaClassFor(0) === null);
+    // Фигуры на всех трёх уровнях несут godId → подсветка должна быть жёлтой
+    var hlGod = 0, hlKarma = 0, hlMortal = 0;
+    for (var hg = 0; hg < godPieces.length; hg++) if (game.karmaClassForPiece(godPieces[hg]) === 'karma-yellow') hlGod++;
+    for (var hk = 0; hk < game.phantomGames.length; hk++) {
+      var hp = allPieces(game.phantomGames[hk].engine);
+      for (var hk2 = 0; hk2 < hp.length; hk2++) if (game.karmaClassForPiece(hp[hk2].p) === 'karma-yellow') hlKarma++;
+    }
+    var mp = allPieces(me);
+    for (var hm = 0; hm < mp.length; hm++) if (game.karmaClassForPiece(mp[hm].p) === 'karma-yellow') hlMortal++;
+    check('подсветка: жёлтая на уровне Богов (48 фигур)', hlGod === 48, String(hlGod));
+    check('подсветка: жёлтая на уровне Кармы (192 фигуры)', hlKarma === 192, String(hlKarma));
+    check('подсветка: жёлтая на уровне Смертных (288 фигур)', hlMortal === 288, String(hlMortal));
+
+    // ----- 7. DOM: классы Кармы реально проставлены во всех трёх уровнях -----
+    game.renderAll();
+    var domYellow = 0;
+    var godCells = document.querySelectorAll('#god-games-container .cell.karma-yellow');
+    var phCells = document.querySelectorAll('#phantom-level .cell.karma-yellow');
+    var mtCells = document.querySelectorAll('#mortal-level .cell.karma-yellow');
+    check('DOM: подсветка есть на уровне Богов', godCells.length === 48, String(godCells.length));
+    check('DOM: подсветка есть на уровне Кармы', phCells.length === 192, String(phCells.length));
+    check('DOM: подсветка есть на уровне Смертных', mtCells.length === 288, String(mtCells.length));
+    domYellow = godCells.length + phCells.length + mtCells.length;
+    check('DOM: всего подсвечено 528 клеток (48+192+288)', domYellow === 528, String(domYellow));
+
+    // ----- 8. РАЗРЫВ ЦЕПОЧКИ: снос Кармы → падение Бога → падение наместника -----
+    var testGod = GOD_LIST[0]; // g1wQ — Игра 1, белый Ферзь
+    var pg1 = game.phantomGames[0];
+    var removed = pg1.removeKarma(testGod.id);
+    check('разрыв: снесено 4 фигуры Кармы', removed === 4, String(removed));
+    check('разрыв: Карма этого Бога = 0', pg1.countKarma(testGod.id) === 0);
+    check('разрыв: другой Бог не задет (4 Кармы)', pg1.countKarma(GOD_LIST[1].id) === 4,
+          String(pg1.countKarma(GOD_LIST[1].id)));
+    game.onKarmaDestroyed(testGod.id, 1);
+    var godStillThere = false;
+    for (var gg8 = 0; gg8 < game.godGames.length; gg8++) {
+      if (byGod(game.godGames[gg8].engine, testGod.id).length > 0) godStillThere = true;
+    }
+    check('разрыв: Бог снят с уровня Богов', !godStillThere);
+    var vicAfter = byGod(me, testGod.id).filter(function (x) { return x.p.type === 'K'; });
+    check('разрыв: наместник снят с уровня Смертных', vicAfter.length === 0, String(vicAfter.length));
+    var suiteAfter = allPieces(me).filter(function (x) { return x.p.godId === testGod.id; });
+    check('разрыв: свита понижена (осталось 5 фигур, короля нет)', suiteAfter.length === 5, String(suiteAfter.length));
+    var demotedOk = suiteAfter.every(function (x) { return x.p.type !== 'Q'; });
+    check('разрыв: Ферзь свиты понижен (Q нет)', demotedOk);
+    // Другие наместники не задеты
+    var otherKings = allPieces(me).filter(function (x) { return x.p.type === 'K'; });
+    check('разрыв: осталось 47 наместников', otherKings.length === 47, String(otherKings.length));
+    // Подсветка после разрыва: у павшего Бога нет, у остальных есть
+    game._karmaCounts = game.karmaCounts();
+    check('разрыв: у павшего Бога подсветки нет', game.karmaClassForPiece({ godId: testGod.id }) === null);
+    check('разрыв: у целого Бога подсветка жёлтая', game.karmaClassForPiece({ godId: GOD_LIST[1].id }) === 'karma-yellow');
+
+    // ----- 9. Обратная цепочка: снос наместника → падение Бога и Кармы -----
+    var g2 = GOD_LIST[1]; // g1wR
+    var vic2 = byGod(me, g2.id).filter(function (x) { return x.p.type === 'K'; })[0];
+    check('обратная: наместник #2 найден', !!vic2);
+    if (vic2) {
+      game.onViceroyCaptured(vic2.p.owner);
+      var god2There = false;
+      for (var gg9 = 0; gg9 < game.godGames.length; gg9++) {
+        if (byGod(game.godGames[gg9].engine, g2.id).length > 0) god2There = true;
+      }
+      check('обратная: Бог снят с уровня Богов', !god2There);
+      check('обратная: Карма снята с уровня Кармы', game.phantomGames[0].countKarma(g2.id) === 0,
+            String(game.phantomGames[0].countKarma(g2.id)));
+    }
+
+    // ----- 10. Партия остаётся играбельной -----
+    check('итог: партия Смертных ещё играется', game.mortalGame.status === 'playing');
+    check('итог: все 6 партий Богов играются', game.godGames.every(function (g) { return g.status === 'playing'; }));
+    check('итог: логи содержат проверку связи', logText().indexOf('Связь Бог↔Наместник') !== -1);
+  } catch (err) {
+    out.push('  EXCEPTION: ' + (err && err.message ? err.message : String(err)));
+    fail++;
+  }
+  function logText() {
+    var t = '';
+    for (var i = 0; i < game.logs.length; i++) t += (game.logs[i].message || '') + ' | ';
+    return t;
+  }
+  var head = (fail === 0 ? 'OK ' : 'FAIL ') + pass + '/' + (pass + fail);
+  var pre = document.createElement('pre');
+  pre.id = 'out';
+  pre.textContent = 'KARMA LINKS TEST: ' + head + ', ' + fail + ' FAIL\n' + out.join('\n');
+  document.body.insertBefore(pre, document.body.firstChild);
+});
+</script>
+</body>
+</html>

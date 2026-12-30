@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "web_app_manifest",
+      "site": "https://boris1985.pythonanywhere.com",
+      "sha256_cert_fingerprints": [
+        "D3:D2:0C:5B:3B:8D:3E:99:07:F8:C6:64:78:CB:5A:30:38:8E:DA:5D:1F:AE:18:EA:21:6A:BE:A7:9F:6A:66:4D"
+      ]
+    }
+  }
+]

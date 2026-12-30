@@ -4,12 +4,19 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Космические Шахматы</title>
-<link rel="stylesheet" href="style.css?v=59">
+<link rel="manifest" href="manifest.json?cb=rb234724">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?cb=rb234724">
+<link rel="apple-touch-icon" href="icon-192.png?cb=rb234724">
+<meta name="theme-color" content="#05051a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="style.css?cb=rb234724">
 </head>
 <body style="background:#05051a;color:#e0e0ff;">
 
 <div id="boot-marker" style="position:fixed;top:0;left:0;width:100%;padding:14px;text-align:center;background:#1a1a4e;color:#ffd700;font:bold 16px sans-serif;z-index:9999;">
-  ЗАГРУЗКА КОСМИЧЕСКИХ ШАХМv57…
+  ЗАГРУЗКА КОСМИЧЕСКИХ ШАХМv58…
 </div>
 
 <div id="stars"></div>
@@ -136,10 +143,20 @@
 <div id="bot-choose" class="hidden">
   <div id="bot-choose-panel">
     <h2>🤖 ИГРА С БОТАМИ</h2>
-    <p class="menu-sub">Боты играют противника на всех трёх уровнях: Боги + Карма + Смертные. Вы ходите за свой лагерь на всех уровнях.</p>
-    <p class="menu-sub">За какой лагерь играете?</p>
-    <button class="menu-btn" id="bot-camp-w">♔ Играть за Белых</button>
-    <button class="menu-btn" id="bot-camp-b">♚ Играть за Чёрных</button>
+    <div id="bot-camp-step">
+      <p class="menu-sub">Боты играют противника на всех трёх уровнях: Боги + Карма + Смертные. Вы ходите за свой лагерь на всех уровнях.</p>
+      <p class="menu-sub">За какой лагерь играете?</p>
+      <button class="menu-btn" id="bot-camp-w">♔ Играть за Белых</button>
+      <button class="menu-btn" id="bot-camp-b">♚ Играть за Чёрных</button>
+    </div>
+    <div id="bot-level-step" class="hidden">
+      <p class="menu-sub">На каком уровне играете? Остальные уровни боты доведут сами.</p>
+      <button class="menu-btn" id="bot-level-mortal">♟ Уровень Обычных Смертных (72x72)</button>
+      <button class="menu-btn" id="bot-level-phantom">👻 Уровень Кармы (Фантомные миры)</button>
+      <button class="menu-btn" id="bot-level-god">⚡ Уровень Богов</button>
+      <button class="menu-btn" id="bot-level-full">🌌 Полная игра — все три уровня</button>
+      <button class="menu-btn net-back" id="bot-level-back">← Назад: выбор лагеря</button>
+    </div>
     <button class="menu-btn net-back" id="bot-choose-cancel">Отмена</button>
   </div>
 </div>
@@ -177,8 +194,8 @@
   </div>
 </div>
 
-<script src="engine.js?v=59"></script>
-<script src="game.js?v=59"></script>
+<script src="engine.js?cb=rb234724"></script>
+<script src="game.js?cb=rb234724"></script>
 <script>
 // Живая проверка игры с ботами: боты ходят на всех уровнях, игрок — только своим лагерем.
 const out = [];
@@ -258,5 +275,20 @@ window.addEventListener('DOMContentLoaded', () => {
   document.title = (fail === 0 ? 'OK ' : 'FAIL ') + pass + '/' + (pass + fail);
 });
 </script>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 </body>
 </html>
