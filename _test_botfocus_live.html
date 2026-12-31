@@ -195,7 +195,7 @@
 </div>
 
 <script src="engine.js?v=60"></script>
-<script src="game.js?v=69"></script>
+<script src="game.js?v=70"></script>
 
 <script>
 window.addEventListener('DOMContentLoaded', function () {
@@ -258,7 +258,11 @@ window.addEventListener('DOMContentLoaded', function () {
     var phMoved = 0, godMoved = 0;
     for (i = 0; i < game.phantomGames.length; i++) if (game.phantomGames[i] && game.phantomGames[i].moveCount > phBefore[i]) phMoved++;
     for (i = 0; i < game.godGames.length; i++) if (game.godGames[i] && game.godGames[i].moveCount > godBefore[i]) godMoved++;
-    check('карма: botTick ходит ровно 1 доску Кармы', phMoved === 1, String(phMoved));
+    check('карма: botTick НЕ ходит Кармой свободно (её двигает фаза 36)', phMoved === 0, String(phMoved));
+    // В фокусе Кармы игрок сам играет на Карме — свободный прогон Кармы в
+    // botTick запрещён: он ходил бы ЗА ИГРОКА на его же доске (второй ход мира
+    // за одну фазу) и подменял его очередь, из-за чего «ваш ход» появлялся
+    // сразу на нескольких мирах. Доску Кармы двигает только фаза 36→1.
     // В фокусе Кармы УРОВЕНЬ БОГОВ в botTick НЕ ходит свободно: доску Богов
     // двигает только цепочка 8→1 из её собственного Фантомного мира. Свободный
     // прогон ломал распределение — «Игра 1» получала ~200 ходов, «Игра 5» ни
@@ -338,14 +342,70 @@ window.addEventListener('DOMContentLoaded', function () {
     pgA.engine.turn = 'w';
     var mcA = pgA.moveCount;
     game.rollBetween = function () { return { chosen: 'w', text: 'тест-ролл' }; };
+    // Вне фазы ('tick' — свободный прогон botTick) игрок ходит сам: ИИ не трогает.
     game.phantomAutoMove(pgA);
-    check('цепочка Кармы: ролл игроку → ИИ НЕ ходит', pgA.moveCount === mcA, String(pgA.moveCount));
-    check('цепочка Кармы: ролл игроку → ход остаётся у игрока', pgA.engine.turn === 'w');
-    check('цепочка Кармы: в логе «ваш ход»', logText().indexOf('ваш ход') !== -1);
+    check('цепочка Кармы (вне фазы): ролл игроку → ИИ НЕ ходит', pgA.moveCount === mcA, String(pgA.moveCount));
+    check('цепочка Кармы (вне фазы): ролл игроку → ход остаётся у игрока', pgA.engine.turn === 'w');
+    check('цепочка Кармы (вне фазы): в логе «ваш ход»', logText().indexOf('ваш ход') !== -1);
     game.rollBetween = function () { return { chosen: 'b', text: 'тест-ролл' }; };
     game.phantomAutoMove(pgA);
     check('цепочка Кармы: ролл боту → ИИ ходит', pgA.moveCount === mcA + 1, String(pgA.moveCount));
     game.rollBetween = origRoll;
+
+    // ===== 8b. ФАЗА 36→Карма: игрок ходит только на ОДНОЙ доске, 5 с на ход =====
+    // Страх: если кости дают его лагерь на нескольких мирах, игрок был обязан
+    // сходить на каждом сразу («а почему я хожу сразу и за Мир 3 и за Мир 6»).
+    // Теперь: ИИ водит все остальные миры фазы, а доска игрока ждёт его клика
+    // PHASE_GRACE_MS (5 с), после чего за него ходит ИИ.
+    game.startBotGame('w', 'phantom'); stopTimer();
+    game.rollBetween = function () { return { chosen: 'w', text: 'тест-ролл' }; };
+    game.triggerPhantomPhase();
+    var mine = game.phantomGames.filter(function (pg) {
+      return pg && pg.status === 'playing' && pg.moveCount > 0;
+    }).map(function (pg) { return pg.gameNum; });
+    check('фаза: игрок ждёт хода РОВНО на одном мире',
+          game._phasePlayerGame !== null, String(game._phasePlayerGame));
+    check('фаза: дедлайн хода игрока выставлен (~5 с)',
+          game._phasePlayerDeadline > Date.now() - 1000, String(game._phasePlayerDeadline));
+    var movedOthers = game.phantomGames.filter(function (pg) {
+      return pg && pg.status === 'playing' && pg.gameNum !== game._phasePlayerGame &&
+             pg.moveCount > 0;
+    }).length;
+    check('фаза: остальные миры доведены ИИ (не ждут игрока)',
+          movedOthers > 0, String(movedOthers));
+    // Клик по доске, которая НЕ является доской игрока в этой фазе, закрыт.
+    var other = game.phantomGames.filter(function (pg) {
+      return pg && pg.status === 'playing' && pg.gameNum !== game._phasePlayerGame;
+    })[0];
+    if (other) {
+      other.engine.turn = game.botCamp;
+      var op = null, orr = 0, occ = 0;
+      for (var rr2 = 0; rr2 < 8 && !op; rr2++) for (var cc2 = 0; cc2 < 8; cc2++) {
+        var pp = other.engine.getPiece(rr2, cc2);
+        if (pp && pp.color === game.botCamp) { op = [rr2, cc2]; break; }
+      }
+      if (op) {
+        game.onPhantomCellClick(game.phantomGames.indexOf(other), op[0], op[1]);
+        check('фаза: клик по чужому миру заблокирован', game.phantomSelected === null);
+      }
+    }
+    // Таймаут: игрок не сходил за 5 с → за него ходит ИИ, фаза закрывается.
+    game._phasePlayerDeadline = Date.now() - 1;
+    game.botTick(); stopTimer();
+    check('фаза: не сходил за 5 с → фаза закрыта', game.phaseActive === false);
+    check('фаза: после таймаута игрок больше не ждёт клика',
+          game._phasePlayerGame === null);
+    game.rollBetween = origRoll;
+    // Блок 8b оставляет за собой открытую фазу/брошенный ролл — гасим, иначе
+    // последующие блоки (цепочка Богов, порядок) наследуют это состояние.
+    // СБРОС ИМЕННО ПЕРЕД следующим startBotGame: сам startBotGame пересоздаёт
+    // доски, и сбрасывать состояние после него — слишком поздно.
+    game.phaseActive = false;
+    game._phasePending = false;
+    game._phasePlayerGame = null;
+    game._phasePlayerDeadline = 0;
+    game._phaseMoved = new Set();
+    game.startBotGame('w', 'god'); stopTimer();
 
     // ===== 9. Цепочка Богов: ролл лагерю ИГРОКА → ходит игрок =====
     var ggB = game.godGames[0];
@@ -526,12 +586,18 @@ window.addEventListener('DOMContentLoaded', function () {
     check('цепочка боты: ход №36 Смертных даёт триггер Фантомных Миров',
           logCount('Фантомные Миры делают ход') > c36,
           String(logCount('Фантомные Миры делают ход') - c36));
-    // НЕ все 6 миров сдвинутся: если ролл отдал ход лагерю ИГРОКА, phantomAutoMove
-    // корректно откладывает ход (игрок ходит сам). Проверяем, что триггер сработал
-    // и ни один мир не отстал на больше одного шага.
+    // Мир, где кость дала ход лагерю ИГРОКА, ждёт его клика (до 5 с), поэтому
+    // может отстать на 1 ход. Остальные миры фазы доводит ИИ сразу — они
+    // сдвигаются максимум на 1. Ни один мир не получает больше одного хода
+    // за фазу: это и есть «по 1 разу на каждой доске».
     check('цепочка боты: после №36 фазы Кармы не отстали больше чем на 1 ход',
           game.phantomGames.every(function (pg, ix) { return pg.moveCount <= ph0[ix] + 1; }),
           game.phantomGames.map(function (pg, ix) { return pg.moveCount - ph0[ix]; }).join(','));
+    check('цепочка боты: фаза ждёт клика игрока максимум на одном мире',
+          game._phasePlayerGame === null ||
+          game.phantomGames.filter(function (pg) {
+            return pg && pg.status === 'playing' && pg.gameNum === game._phasePlayerGame;
+          }).length === 1, String(game._phasePlayerGame));
 
     // 8-й ход мира Кармы → 1 ход на его Уровне Богов.
     // Дёргаем botPhantomMove напрямую: botTick() теперь может быть закрыт

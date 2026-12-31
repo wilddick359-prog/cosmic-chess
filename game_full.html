@@ -4111,6 +4111,11 @@ class CosmicChess {
     // Пока фаза открыта, Смертные и Боги не ходят (ни боты, ни игрок).
     this.phaseActive = false;
     this._phasePending = false;
+    // Игрок ходит только на ОДНОЙ доске Кармы за фазу: номер мира, который
+    // ждёт его клика, и дедлайн PHASE_GRACE_MS (не сходил — ходит ИИ).
+    this._phasePlayerGame = null;
+    this._phasePlayerDeadline = 0;
+    this.PHASE_GRACE_MS = 5000;
     this.net = new NetClient(this);
 
     createStars();
@@ -4468,6 +4473,8 @@ class CosmicChess {
     this.passResetAll();
     this.phaseActive = false;
     this._phasePending = false;
+    this._phasePlayerGame = null;
+    this._phasePlayerDeadline = 0;
     this.setupGodGames();
     this.setupPhantomGames();
     this.setupMortalGames();
@@ -4544,24 +4551,39 @@ class CosmicChess {
     // Барьер фазы Кармы: пока открыта фаза 36→Карма и есть что доиграть —
     // Смертные и Боги стоят, Миры доходят. Ход Кармы делает только фаза.
     if (this.phaseActive || this._phasePending) {
+      // Игрок не сходил за PHASE_GRACE_MS (5 с) — за него ходит ИИ и фаза
+      // закрывается. Без этого доска висела бы, пока игрок думает.
+      if (this.phaseActive && this._phasePlayerGame !== null &&
+          Date.now() >= this._phasePlayerDeadline) {
+        this.addLog('⏱ 5 с прошло — ИИ ходит за вас на Мире ' + this._phasePlayerGame + '.', 'log-rank');
+        const pg = this.phantomGames.find((p) => p && p.gameNum === this._phasePlayerGame);
+        this._phasePlayerGame = null;
+        this._phasePlayerDeadline = 0;
+        // Ходит именно botPhantomMove: _phantomAutoMove снова забронировал бы
+        // эту же доску под клик игрока (бронь больше не зависит от формы вызова)
+        // и вместо хода просто поставил бы её в ожидание.
+        if (pg && pg.status === 'playing') {
+          pg.engine.turn = this.botCamp;
+          this.botPhantomMove(pg);
+        }
+        this._closePhase();
+        this.renderAll();
+        return;
+      }
       this._drainPhase();
       if (this.phaseActive) { this.renderAll(); return; }
     }
     let moved = false;
     const mg = this.mortalGame;
     if (mg && mg.status === 'playing' && this.botDriverSides('mortal').indexOf(mg.engine.turn) >= 0) moved = this.botMortalMove(mg) || moved;
-    // УРОВЕНЬ КАРМЫ ВЕДЁТСЯ ТОЛЬКО ФАЗОЙ 36 → 1, а не свободным прогоном.
-    // Свободный прогон с `break` двигал ПЕРВУЮ попавшуюся доску каждый тик:
-    // «мир 1» набирал 308 ходов, остальные по 8 — цепочка «36 ходов Смертных →
-    // по одному ходу в каждом Мире» не соблюдалась, и шаг «хоп Кармы» терялся
-    // среди ходов Смертных. Теперь доску Кармы двигает только фаза; свободный
-    // прогон остаётся, когда игрок сам играет на Карме (боты водят его
-    // противника, пока он думает).
-    if (this.botPlayerLevel('phantom')) {
-      for (const pg of this.phantomGames) {
-        if (pg && pg.status === 'playing' && this.botDriverSides('phantom').indexOf(pg.engine.turn) >= 0) { moved = this.botPhantomMove(pg) || moved; break; }
-      }
-    }
+    // УРОВЕНЬ КАРМЫ ВЕДЁТСЯ ТОЛЬКО ФАЗОЙ 36 → 1 — свободного прогона здесь
+    // БОЛЬШЕ НЕТ вообще, ни в каком фокусе. Доски Кармы сходят строго по одному
+    // ходу на каждые 36 ходов Смертных. Свободный прогон ломал это дважды:
+    //  • с `break` он двигал ПЕРВУЮ попавшуюся доску каждый тик — «мир 1»
+    //    набирал 308 ходов против 8 у остальных;
+    //  • он же ходил сразу после открытия фазы и давал миру ВТОРОЙ ход за одну
+    //    фазу, подменяя очередь лагеря игрока — отсюда «ваш ход» сразу на
+    //    нескольких досках («почему я хожу сразу и за Мир 3 и за Мир 6»).
     // УРОВЕНЬ БОГОВ ВЕДЁТСЯ ТОЛЬКО ЦЕПОЧКОЙ 8 → 1, а не свободным прогоном.
     // Свободный прогон давал КАЖДОЙ доске Богов по одному ходу за тик, и
     // board 0 почти всегда выигрывал гонку (он первый в массиве) — в фокусе
@@ -5058,6 +5080,15 @@ class CosmicChess {
       this.phantomSelected = null; this.phantomLegalMoves = [];
       this.renderPhantom(); return;
     }
+    // Во время фазы 36→Карма игрок ходит РОВНО НА ОДНОЙ доске — той, которую
+    // выбрала кость (_phasePlayerGame). Остальные его доски в этой фазе водит
+    // ИИ, иначе игрок был бы обязан сходить на каждом мире, где выпал его
+    // лагерь («а почему я хожу сразу и за Мир 3 и за Мир 6»).
+    if (this.botMode && this.phaseActive && this._phasePlayerGame !== null &&
+        pg.gameNum !== this._phasePlayerGame) {
+      this.phantomSelected = null; this.phantomLegalMoves = [];
+      this.renderPhantom(); return;
+    }
     const piece = e.getPiece(row, col);
 
     // Есть выбранная фигура — пробуем сделать ход
@@ -5460,12 +5491,20 @@ class CosmicChess {
   //
   // Правила фазы:
   //  • завершённый мир ПРОПУСКАЕТСЯ — иначе фаза не закроется никогда;
-  //  • если ролл дал ход лагерю игрока, который сам играет на Карме, доска
-  //    ждёт его клика (фаза держится до его хода);
-  //  • на чужом уровне ход за лагерь игрока делает ИИ, чтобы фаза закрылась.
+  //  • если ролл дал ход лагерю игрока, который сам играет на Карме, игрок
+  //    ходит сам, но у него есть PHASE_GRACE_MS (5 с). Не сходил за 5 с —
+  //    за него ходит ИИ. Так фаза никогда не зависает на игроке.
+  //
+  // Важно: ИГРОК ХОДИТ ТОЛЬКО НА ОДНОЙ доске за фазу (_phasePlayerGame).
+  // Раньше, если кости давали его лагерь на нескольких мирах, он был обязан
+  // сходить на каждом сразу — «а почему я хожу сразу и за Мир 3 и за Мир 6».
+  // Теперь все остальные миры (и все subsequent проходы) доводит ИИ.
   triggerPhantomPhase() {
     this.addLog('🌀 36 ходов Смертных — Фантомные Миры делают ход!', 'log-rank');
     this.phaseActive = true;
+    this._phasePlayerGame = null;
+    this._phasePlayerDeadline = 0;
+    this._phaseMoved = new Set();
     this._phantomAutoMove('phase');
     this.renderAll();
   }
@@ -5480,8 +5519,13 @@ class CosmicChess {
   _phantomAutoMove(from, only) {
     const list = only ? [only] : this.phantomGames;
     let did = false;
+    // Один ход на доску за фазу. Без этой защиты доска могла сдвинуться twice:
+    // первая доска с роллом лагеря игрока бронируется под его клик, а её же
+    // повторный проход (или соседняя доска с тем же роллом) dobивала второй ход.
+    const done = this._phaseMoved || (this._phaseMoved = new Set());
     for (const pg of list) {
       if (!pg || pg.status !== 'playing') continue;   // завершённые миры пропускаем
+      if (from === 'phase' && done.has(pg.gameNum)) continue;  // уже сходил в этой фазе
       const e = pg.engine;
       if (!this.breakDeadlock(pg, 'phantom', 'Фантомный мир ' + pg.gameNum)) continue;
       const sides = this.phantomMovableSides(pg);
@@ -5489,11 +5533,23 @@ class CosmicChess {
       const roll = this.rollBetween(sides);
       const chosen = roll.chosen;
       // Игра с ботами: ролл дал ход лагерю ИГРОКА и игрок сам играет на Карме —
-      // ждём его клика (фаза держится). На чужом уровне ходит ИИ.
-      if (this.botMode && this.botPlayerLevel('phantom') && chosen === this.botCamp) {
+      // он ходит сам, но не дольше PHASE_GRACE_MS (5 с); не сходил — ходит ИИ.
+      // Бронь НЕ зависит от формы вызова: раньше она ставилась только при
+      // from === 'phase', а phantomAutoMove(pg) всегда звал ('tick', pg),
+      // поэтому бронь не срабатывала и ИИ ходил за игрока.
+      //
+      // Игрок ходит РОВНО НА ОДНОЙ доске: первая забронированная — его,
+      // остальные (включая его же лагерь на других мирах) доводит ИИ.
+      const isPlayerBoard = !!(this.botMode && this.botPlayerLevel('phantom') &&
+        chosen === this.botCamp);
+      if (isPlayerBoard && this._phasePlayerGame === null) {
         e.turn = chosen;
+        this._phasePlayerGame = pg.gameNum;
+        this._phasePlayerDeadline = Date.now() + this.PHASE_GRACE_MS;
         this.addLog('[Фантомный мир ' + pg.gameNum + '] ' + roll.text +
-          ' — ваш ход: сходите фигурой на этой доске.', 'log-match');
+          ' — ваш ход (5 с, иначе ИИ): сходите фигурой на этой доске.', 'log-match');
+        // Именно ПРОПУСК этой доски делает её единственной доской игрока:
+        // без continue следующая доска с тем же роллом забирала бы бронь себе.
         continue;
       }
       e.turn = chosen; // makeMove принимает ход только от текущей стороны очереди
@@ -5503,8 +5559,10 @@ class CosmicChess {
       const res = pg.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
       if (!res) continue;
       did = true;
+      done.add(pg.gameNum);
       this.addLog('[Фантомный мир ' + pg.gameNum + '] ' + roll.text +
-        ' · ход: ' + this.sqName(mv.fromRow, mv.fromCol) + '→' + this.sqName(mv.toRow, mv.toCol), 'log-match');
+        ' · ход: ' + this.sqName(mv.fromRow, mv.fromCol) + '→' +
+        this.sqName(mv.toRow, mv.toCol), 'log-match');
       if (res.captured) {
         this.addLog('[Фантомный мир ' + pg.gameNum + '] срублено: ' + PIECES[res.captured.type].name + '!', 'log-capture');
       }
@@ -5518,23 +5576,29 @@ class CosmicChess {
         this.godAutoMove(pg.gameNum);
       }
     }
-    if (from === 'phase' && did) this._closePhase();
+    if (from === 'phase') this._closePhase();
     return did;
   }
 
   // Игрок сходил сам на доске Кармы — проверить, не закрылась ли фаза.
   _afterPhantomPlayerMove() {
-    if (this.phaseActive) this._closePhase();
+    if (this.phaseActive) {
+      this._phasePlayerGame = null;
+      this._phasePlayerDeadline = 0;
+      this._closePhase();
+    }
   }
 
-  // Закрыть фазу Кармы. Если игрок сам играет на Карме и на какой-то живой
-  // доске его очередь — фаза ждёт его клика. Завершив фазу, сразу добираем
-  // отложенный триггер (если пока ждали, Смертные успели сделать ещё 36).
+  // Закрыть фазу Кармы. Если игрок сам играет на Карме и ждёт его ход
+  // (_phasePlayerGame) — фаза держится, но НЕ больше PHASE_GRACE_MS: после
+  // этого за него ходит ИИ. Завершив фазу, сразу добираем отложенный триггер
+  // (если пока ждали, Смертные успели сделать ещё 36).
   _closePhase() {
-    if (this.botMode && this.botPlayerLevel('phantom')) {
-      const waiting = this.phantomGames.some(
-        (pg) => pg && pg.status === 'playing' && pg.engine.turn === this.botCamp);
-      if (waiting) return;
+    if (this.phaseActive && this._phasePlayerGame !== null) {
+      if (Date.now() < this._phasePlayerDeadline) return; // ещё есть время
+      // Время вышло — этот мир доигрывает ИИ, фаза закрывается.
+      this._phasePlayerGame = null;
+      this._phasePlayerDeadline = 0;
     }
     this.phaseActive = false;
     if (this._phasePending) this._drainPhase();
@@ -7384,6 +7448,8 @@ class CosmicChess {
     this.stopBotMode();
     this.phaseActive = false;
     this._phasePending = false;
+    this._phasePlayerGame = null;
+    this._phasePlayerDeadline = 0;
     this.passResetAll();
     this.setupGodGames();
     this.setupPhantomGames();

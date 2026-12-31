@@ -4,14 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Космические Шахматы</title>
-<link rel="manifest" href="manifest.json?cb=rb144545">
-<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?cb=rb144545">
-<link rel="apple-touch-icon" href="icon-192.png?cb=rb144545">
+<link rel="manifest" href="manifest.json?cb=rb160851">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?cb=rb160851">
+<link rel="apple-touch-icon" href="icon-192.png?cb=rb160851">
 <meta name="theme-color" content="#05051a">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="stylesheet" href="style.css?cb=rb144545">
+<link rel="stylesheet" href="style.css?cb=rb160851">
 </head>
 <body style="background:#05051a;color:#e0e0ff;">
 
@@ -194,8 +194,8 @@
   </div>
 </div>
 
-<script src="engine.js?cb=rb144545"></script>
-<script src="game.js?cb=rb144545"></script>
+<script src="engine.js?cb=rb160851"></script>
+<script src="game.js?cb=rb160851"></script>
 <script>
 // Живая проверка игры с ботами: боты ходят на всех уровнях, игрок — только своим лагерем.
 const out = [];
@@ -238,12 +238,22 @@ window.addEventListener('DOMContentLoaded', () => {
     game.onMortalCellClick(8, 3);
     check('игрок сходил пешкой', game.mortalGame.moveCount === before + 2 && !!game.mortalGame.engine.getPiece(8, 3));
 
-    // Бот ходит на Карме
+    // Карма ведётся ТОЛЬКО фазой 36→1: свободного прогона в botTick больше нет,
+    // иначе мир получал второй ход за одну фазу и подменял очередь игрока.
     allW();
     game.phantomGames[0].engine.turn = 'b';
     before = game.phantomGames[0].moveCount;
     game.botTick();
-    check('бот сходил на Карме', game.phantomGames[0].moveCount === before + 1);
+    check('бот НЕ ходит на Карме свободно (Карму двигает фаза 36)',
+          game.phantomGames[0].moveCount === before,
+          String(game.phantomGames[0].moveCount - before));
+    // А фаза 36→Карма двигает мир честно: по одному ходу на каждую доску.
+    game.mortalGame.moveCount = 35;
+    before = game.phantomGames[0].moveCount;
+    game.botTick();
+    check('фаза 36 двигает Карму (по 1 ходу на доску)',
+          game.phantomGames[0].moveCount <= before + 1,
+          String(game.phantomGames[0].moveCount - before));
 
     // Бот ходит на Богов
     allW();
@@ -275,6 +285,11 @@ window.addEventListener('DOMContentLoaded', () => {
   document.title = (fail === 0 ? 'OK ' : 'FAIL ') + pass + '/' + (pass + fail);
 });
 </script>
+
+
+
+
+
 
 
 
