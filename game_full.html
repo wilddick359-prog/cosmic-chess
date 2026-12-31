@@ -4541,8 +4541,18 @@ class CosmicChess {
     for (const pg of this.phantomGames) {
       if (pg && pg.status === 'playing' && this.botDriverSides('phantom').indexOf(pg.engine.turn) >= 0) { moved = this.botPhantomMove(pg) || moved; break; }
     }
-    for (const gg of this.godGames) {
-      if (gg && gg.status === 'playing' && this.botDriverSides('god').indexOf(gg.engine.turn) >= 0) { moved = this.botGodMove(gg) || moved; break; }
+    // УРОВЕНЬ БОГОВ ВЕДЁТСЯ ТОЛЬКО ЦЕПОЧКОЙ 8 → 1, а не свободным прогоном.
+    // Свободный прогон давал КАЖДОЙ доске Богов по одному ходу за тик, и
+    // board 0 почти всегда выигрывал гонку (он первый в массиве) — в фокусе
+    // Кармы доска «Игра 1» получала ~200 ходов, а «Игра 5» ни одного: Боги
+    // сходили на одну-единственную доску. Теперь свободный прогон есть только
+    // когда игрок сам играет на Уровне Богов (тогда боты двигают его доску,
+    // пока он думает); на остальных уровнях доску Богов двигает её собственный
+    // Фантомный мир — ровно один ход на каждые 8 ходов этого мира.
+    if (this.botPlayerLevel('god')) {
+      for (const gg of this.godGames) {
+        if (gg && gg.status === 'playing' && this.botDriverSides('god').indexOf(gg.engine.turn) >= 0) { moved = this.botGodMove(gg) || moved; break; }
+      }
     }
     if (moved) this.renderAll();
   }
