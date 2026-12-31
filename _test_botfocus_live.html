@@ -195,7 +195,7 @@
 </div>
 
 <script src="engine.js?v=60"></script>
-<script src="game.js?v=68"></script>
+<script src="game.js?v=69"></script>
 
 <script>
 window.addEventListener('DOMContentLoaded', function () {
@@ -527,14 +527,16 @@ window.addEventListener('DOMContentLoaded', function () {
           game.phantomGames.every(function (pg, ix) { return pg.moveCount <= ph0[ix] + 1; }),
           game.phantomGames.map(function (pg, ix) { return pg.moveCount - ph0[ix]; }).join(','));
 
-    // 8-й ход мира Кармы → 1 ход на его Уровне Богов
+    // 8-й ход мира Кармы → 1 ход на его Уровне Богов.
+    // Дёргаем botPhantomMove напрямую: botTick() теперь может быть закрыт
+    // барьером фазы Кармы (36→Карма), и тогда Карма в нём не ходит вовсе.
     var pgT = game.phantomGames[0];
     pgT.engine.turn = game.botSide(); // боты ведут Карму в этом фокусе
     pgT.moveCount = 7;
     var ggT = game.godGames[0];
     var g0 = ggT.moveCount;
     var c8 = logCount('ход Богов');
-    game.botTick(); stopTimer();
+    game.botPhantomMove(pgT); stopTimer();
     check('цепочка боты: 8-й ход мира Кармы даёт ход своему Богу',
           logCount('ход Богов') > c8 && ggT.moveCount > g0,
           'god=' + ggT.moveCount + ' (было ' + g0 + ')');

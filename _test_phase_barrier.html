@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Космические Шахматы</title>
+<link rel="manifest" href="manifest.json?cb=pb142630&v=1">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png?cb=pb142630&v=1">
+<link rel="apple-touch-icon" href="icon-192.png?cb=pb142630&v=1">
+<meta name="theme-color" content="#05051a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="style.css?cb=pb142630&v=62">
+</head>
+<body style="background:#05051a;color:#e0e0ff;">
+
+<div id="boot-marker" style="position:fixed;top:0;left:0;width:100%;padding:14px;text-align:center;background:#1a1a4e;color:#ffd700;font:bold 16px sans-serif;z-index:9999;">
+  ЗАГРУЗКА КОСМИЧЕСКИХ ШАХМv58…
+</div>
+
+<div id="stars"></div>
+
+<div id="game-container" class="hidden">
+  <h1>КОСМИЧЕСКИЕ ШАХМАТЫ</h1>
+  <p class="subtitle">Шесть Игр Уровня Богов. Одна судьба.</p>
+
+  <div id="status-bar">
+    <span class="status-turn">Загрузка...</span>
+  </div>
+
+  <div id="duel-roster" class="hidden"></div>
+
+  <div id="pass-panel" class="hidden"></div>
+
+  <div id="controls">
+    <button id="btn-menu">Главное меню</button>
+    <button id="btn-new">Новая Игра</button>
+    <button id="btn-back-team" class="hidden">Вернуться в команду</button>
+  </div>
+
+  <div class="level-section" id="god-games-level">
+    <div class="level-title">
+      <span class="level-badge badge-god">УРОВЕНЬ БОГОВ — 6 ИГР</span>
+      <span>С чистого листа: по 4 фигуры с каждой стороны. В одиночной игре ходят оба лагеря по очереди.</span>
+      <button class="menu-btn bot-start" data-level="god">🤖 Играть с ботами</button>
+    </div>
+    <div class="matches-container" id="god-games-container"></div>
+  </div>
+
+  <div class="level-section" id="phantom-level">
+    <div class="level-title">
+      <span class="level-badge badge-phantom">УРОВЕНЬ ФАНТОМНЫХ МИРОВ — КАРМА</span>
+      <span>6 стандартных шахматных партий. Каждый Бог привязан к 4 фигурам-карме (2x2 квадрат). Срубите всю Карму — Бог падает!</span>
+      <button class="menu-btn bot-start" data-level="phantom">🤖 Играть с ботами</button>
+    </div>
+    <div class="matches-container" id="phantom-games-container"></div>
+  </div>
+
+  <div class="level-section" id="mortal-level">
+    <div class="level-title">
+      <span class="level-badge badge-mortal">УРОВЕНЬ ОБЫЧНЫХ СМЕРТНЫХ — ЕДИНАЯ ИГРА 72x72</span>
+      <span>48 королей-наместников Богов (по 24 за сторону). Каждый — ядро кластера из 6 фигур. Когда наместник пал — его свита лишается благословения и понижается в звании: Ферзь→Ладья→Офицер→Конь→Пешка.</span>
+      <button class="menu-btn bot-start" data-level="mortal">🤖 Играть с ботами</button>
+    </div>
+    <div class="mortal-controls">
+      <button id="mortal-zoom-out" class="mortal-ctl" title="Уменьшить">−</button>
+      <span id="mortal-zoom-label" class="mortal-zoom-label">100%</span>
+      <button id="mortal-zoom-in" class="mortal-ctl" title="Увеличить">+</button>
+      <button id="mortal-zoom-fit" class="mortal-ctl" title="Показать всю доску целиком">⛶ Вся доска</button>
+      <span class="mortal-hint">Зажми ЛКМ и тяни — перемещение поля · Ctrl+колесо — зум · колесо — прокрутка</span>
+    </div>
+    <div class="mortal-board-scroll" id="mortal-board-holder"></div>
+    <div class="match-status" id="mortal-status"></div>
+  </div>
+
+  <div id="event-log"></div>
+</div>
+
+<div id="main-menu" class="hidden">
+  <div id="menu-panel">
+    <h2>КОСМИЧЕСКИЕ ШАХМАТЫ</h2>
+    <p class="menu-sub">Выберите режим</p>
+    <button class="menu-btn" id="menu-classic">Классическая партия</button>
+    <button class="menu-btn" id="menu-bots">Игра с ботами</button>
+    <button class="menu-btn" id="menu-network">Сетевая игра</button>
+    <button class="menu-btn" id="menu-rules">Правила</button>
+    <div id="menu-info">
+      <p>Шесть игр Уровня Богов на одинаковых досках 8x8, по 4 фигуры с каждой стороны.</p>
+      <p>Уровень Фантомных Миров: 6 стандартных шахматных партий. Каждый Бог привязан к 4 фигурам-карме.</p>
+      <p>Уровень Обычных Смертных: единая игра на доске 72x72 — 48 королей-наместников Богов.</p>
+      <p>Одиночная игра: все три уровня играбельны — ходите обеими сторонами по очереди. Игра начинается с Уровня Смертных.</p>
+      <p>Игра с ботами: кнопка «🤖 Играть с ботами» есть на каждом уровне и в меню — боты ведут лагерь-противника на всех трёх уровнях (Боги + Карма + Смертные).</p>
+      <p>Сетевая игра: лобби на 24 слота — каждую фигуру ведёт живой человек.</p>
+    </div>
+  </div>
+</div>
+
+<div id="net-lobby" class="hidden">
+  <div id="net-panel">
+    <h2>СЕТЕВАЯ ИГРА</h2>
+
+    <div id="net-choose">
+      <p class="net-sub">Лобби на 24 слота: по 4 фигуры в каждой из 6 Игр Уровня Богов. Каждую фигуру ведёт живой человек. Соберите лобби и вызовите лобби-оппонента в дуэль.</p>
+      <input id="net-nick-input" maxlength="20" placeholder="Ваш никнейм">
+      <button class="menu-btn" id="net-create">Создать лобби</button>
+      <div class="net-or">— или присоединиться к существующему —</div>
+      <div id="net-lobby-list"></div>
+      <div class="net-or">— или введите код лобби —</div>
+      <input id="net-code-input" maxlength="6" placeholder="КОД" autocomplete="off">
+      <button class="menu-btn" id="net-join" disabled>Войти в лобби</button>
+      <div class="net-error-msg" id="net-error"></div>
+      <div class="net-or">— или соберите КОМАНДУ СМЕРТНЫХ —</div>
+      <div id="mortal-team-view"></div>
+      <div class="net-or">— или соберите КОМАНДУ ФАНТОМНЫХ МИРОВ —</div>
+      <div id="phantom-team-view"></div>
+      <button class="menu-btn net-back" id="net-back">Назад в меню</button>
+    </div>
+
+    <div id="net-room-view" class="hidden">
+      <div id="net-code-big"></div>
+      <div class="net-status" id="net-room-status">Подключение…</div>
+      <div id="net-mortal-link"></div>
+      <div id="net-phantom-link"></div>
+      <div id="net-slots"></div>
+      <button class="menu-btn" id="net-fill-bots">Добавить ботов в пустые слоты</button>
+      <button class="menu-btn start-game" id="net-start-game">Начать Игру!!!</button>
+      <button class="menu-btn hidden" id="net-find-opponent">Найти лобби-оппонента</button>
+      <div class="net-lan" id="net-lan-hint"></div>
+      <div class="net-error-msg" id="net-error-room"></div>
+      <button class="menu-btn net-back" id="net-back-room">Назад в меню</button>
+    </div>
+
+    <div id="net-opponent-view" class="hidden">
+      <p class="net-sub">Выберите готовое лобби-оппонента для вызова в дуэль:</p>
+      <div id="net-opponent-list"></div>
+      <div class="net-error-msg" id="net-error-opp"></div>
+      <button class="menu-btn net-back" id="net-back-opp">Назад</button>
+    </div>
+  </div>
+</div>
+
+<div id="bot-choose" class="hidden">
+  <div id="bot-choose-panel">
+    <h2>🤖 ИГРА С БОТАМИ</h2>
+    <div id="bot-camp-step">
+      <p class="menu-sub">Боты играют противника на всех трёх уровнях: Боги + Карма + Смертные. Вы ходите за свой лагерь на всех уровнях.</p>
+      <p class="menu-sub">За какой лагерь играете?</p>
+      <button class="menu-btn" id="bot-camp-w">♔ Играть за Белых</button>
+      <button class="menu-btn" id="bot-camp-b">♚ Играть за Чёрных</button>
+    </div>
+    <div id="bot-level-step" class="hidden">
+      <p class="menu-sub">На каком уровне играете? Остальные уровни боты доведут сами.</p>
+      <button class="menu-btn" id="bot-level-mortal">♟ Уровень Обычных Смертных (72x72)</button>
+      <button class="menu-btn" id="bot-level-phantom">👻 Уровень Кармы (Фантомные миры)</button>
+      <button class="menu-btn" id="bot-level-god">⚡ Уровень Богов</button>
+      <button class="menu-btn" id="bot-level-full">🌌 Полная игра — все три уровня</button>
+      <button class="menu-btn net-back" id="bot-level-back">← Назад: выбор лагеря</button>
+    </div>
+    <button class="menu-btn net-back" id="bot-choose-cancel">Отмена</button>
+  </div>
+</div>
+
+<div id="rules-screen" class="hidden">
+  <div id="rules-panel">
+    <h2>ПРАВИЛА</h2>
+    <div id="rules-text">
+      <p class="rules-lead">Онлайн РеалТайм стратегия Космические Шахматы суть...</p>
+      <p>На уровне Богов каждый Б связан с уровнем Фантомных Миров... В Фантомных Мирах каждый Б отвечает за 4 фигуры его карму и эти 4 фигуры отвечают за этого Б... Если Б пал то эти 4 фигуры на уровне Фантомных Миров убираются с доски... То есть прикрытые этими фигурами фигуры остаются без прикрытия... И соответственно если срубают все 4 фигуры которые отвечают за Б сшибают всю Карму... Б убирается с поля... Когда Карму сносят, Бог падает — его наместник падает тоже, и его подопечные 5 фигур понижаются в звании.</p>
+      <p>А на уровне Обычных Смертных каждый Б связан с кластером из 6 фигур... В каждом кластер из 6 фигур есть король который напрямую связан с Б и является его наместником среди Смертных и пока Б жив на эти 5 фигур от короля распространяется Божественное Благословение... Когда Б падает падает король и те 5 фигур с которыми он связан лишаются Божественного Благословения - понижаются в звании по Шахматной Иерархии... Ферзь становится Ладьяй... Ладья - Офицером... Офицер - Конём... Конь - Пешкой... Пешка не понижается...</p>
+      <p>Это не все правила но этого для начала понимания хватит</p>
+      <p class="rules-lead">ПАСС / Я ХОЧУ ХОДИТЬ — на всех трёх уровнях</p>
+      <p>Всем игрокам которые могут ходить даётся право выбора — ходить или Пасс... На решение даётся 5 секунд... Не нажал ничего — автоматически Пасс...</p>
+      <p>Если несколько игроков хотят ходить — они роллятся между собой костью 1..6... У кого больше — тот и ходит...</p>
+      <p>Если никто не хочет ходить — тоже ролл... но между всеми кто может ходить...</p>
+      <p>Если у нескольких совпало одинаковое максимальное значение — эти игроки роллятся между собой... Остальные остаются в предыдущем туре и в ролле больше не участвуют...</p>
+      <p>Победитель ролла делает ход за 5 секунд... Не сходил за 5 секунд — ход за тебя делает ИИ...</p>
+      <p>Ходить в начале игры начинают с уровня Смертных...</p>
+      <p>Кто первый ходит — Чёрные или Белые — тоже решается АВТОРОЛЛОМ... бросок кости 1..6, при равенстве переброс...</p>
+      <p>Все броски только АВТОРОЛЛОМ — вписывать никаких команд не нужно...</p>
+      <p>Каждые 36 ходов на Уровне Обычных Смертных ходит 1 фигура на уровне Фантомных Миров... Каждые 8 ходов на уровне Фантомных Миров ходит 1 раз фигура на Уровне Богов</p>
+      <p>Кто ходит на Фантомном уровне и на Уровне Богов — решает РОЛЛ: обе стороны, которые могут ходить, бросают кость 1..6; у кого больше — тот и ходит (при равенстве — переброс). Ход выбирает ИИ.</p>
+      <p>Всего 48 Богов по 24 за каждую сторону...</p>
+      <p>На уровне Фантомных Миров обычная стандартная Шахматная Партия... Без шахов и матов — только полный сруб. Рокировка разрешена — на выбор короля (ладья не может инициировать).</p>
+      <p>Всего 6 игр на уровне Богов и соответственно 6 игр на уровне Фантомных Миров...</p>
+      <p>Одна большая игра - уровень Обычных Смертных - доска 72x72 для 48 королей наместников Богов среди Смертных</p>
+      <p class="rules-lead">Уровень Богов — единые правила для ВСЕХ 6 игр</p>
+      <p>ВСЕГО 6 игр на Уровне Богов: Игра 1, Игра 2, Игра 3, Игра 4, Игра 5, Игра 6. Все созданы с чистого листа на одинаковых досках 8x8.</p>
+      <p>В каждой игре по 4 фигуры с каждой стороны: Ферзь, Ладья, Конь, Офицер — без королей и пешек. Чёрный лагерь внизу, белый наверху. Игра идёт до полного истребления противника.</p>
+      <p>В одиночной игре доски играбельны: ходите обеими сторонами по очереди. Автоматические ходы по цепочке (Смертные → Карма → Боги) работают по расписанию: каждые 36 ходов Смертных и каждые 8 ходов Кармы.</p>
+      <p>Фигуры чёрного лагеря — синеватые, белого — белые.</p>
+    </div>
+    <button class="menu-btn" id="rules-back">Назад в меню</button>
+  </div>
+</div>
+
+<script src="engine.js?cb=pb142630&v=60"></script>
+<script src="game.js?cb=pb142630&v=69"></script>
+<script>
+window.addEventListener('DOMContentLoaded', function () {
+  var out = [], pass = 0, fail = 0;
+  function check(name, cond, info) {
+    if (cond) { pass++; out.push('  PASS ' + name); }
+    else { fail++; out.push('  FAIL ' + name + (info ? ' :: ' + info : '')); }
+  }
+  try {
+    game.renderAll = function () {};
+
+    // ===== 1. БАРЬЕР: Смертные стоят, пока Карма не сошла =====
+    // Игрок играет на Карме и МОЛЧИТ: фаза открыта, доска 72x72 обязана стоять.
+    game.startBotGame('w', 'phantom');
+    if (game._botTimer) { clearInterval(game._botTimer); game._botTimer = null; }
+    game.phantomGames.forEach(function (pg) { if (pg) pg.checkWinner = function () {}; });
+    game.godGames.forEach(function (gg) { if (gg) gg.checkWinner = function () {}; });
+    if (game.mortalGame) game.mortalGame.checkWinner = function () {};
+
+    var openTicks = 0, advancedWhileOpen = 0;
+    for (var t = 0; t < 150; t++) {
+      var open = game.phaseActive || game._phasePending;
+      var m0 = game.mortalGame.moveCount;
+      game.botTick();
+      if (open) {
+        openTicks++;
+        if (game.mortalGame.moveCount > m0) advancedWhileOpen++;
+      }
+    }
+    check('барьер: фаза Кармы действительно открывалась', openTicks > 0, 'openTicks=' + openTicks);
+    check('барьер: доска Смертных НЕ ходила ни разу при открытой фазе',
+          advancedWhileOpen === 0, 'сдвинулась ' + advancedWhileOpen + ' раз из ' + openTicks);
+    check('барьер: фаза осталась открытой (ждёт клика игрока на Карме)',
+          game.phaseActive === true);
+    check('барьер: фаза держит ровно 36 ходов Смертных, не больше',
+          game.mortalGame.moveCount === 36, 'moveCount=' + game.mortalGame.moveCount);
+
+    // Игрок сходил на всех досках, где его очередь → фаза должна закрыться
+    for (var k = 0; k < 10; k++) {
+      var any = false;
+      for (var i = 0; i < game.phantomGames.length; i++) {
+        var pg = game.phantomGames[i];
+        if (!pg || pg.status !== 'playing' || pg.engine.turn !== game.botCamp) continue;
+        var mv = new ChessAI(pg.engine).getBestMove(pg.engine.turn);
+        if (!mv) continue;
+        game.onPhantomCellClick(i, mv.fromRow, mv.fromCol);
+        game.onPhantomCellClick(i, mv.toRow, mv.toCol);
+        any = true;
+      }
+      if (!any) break;
+    }
+    check('барьер: фаза ЗАКРЫЛАСЬ после ходов игрока на Карме',
+          !game.phaseActive && !game._phasePending,
+          'active=' + game.phaseActive + ' pending=' + game._phasePending);
+
+    // ===== 2. 36 → по одному ходу на КАЖДОЙ живой доске Кармы =====
+    game.startBotGame('w', 'god');
+    if (game._botTimer) { clearInterval(game._botTimer); game._botTimer = null; }
+    game.phantomGames.forEach(function (pg) { if (pg) pg.checkWinner = function () {}; });
+    game.godGames.forEach(function (gg) { if (gg) gg.checkWinner = function () {}; });
+    if (game.mortalGame) game.mortalGame.checkWinner = function () {};
+
+    var phaseReport = [];
+    var oTPP = game.triggerPhantomPhase;
+    game.triggerPhantomPhase = function () {
+      var b = game.phantomGames.map(function (x) { return x.moveCount; });
+      var alive = game.phantomGames.map(function (x) { return x.status === 'playing'; });
+      oTPP.call(this);
+      var moved = 0, aliveN = 0;
+      for (var i = 0; i < b.length; i++) {
+        if (!alive[i]) continue;
+        aliveN++;
+        if (game.phantomGames[i].moveCount > b[i]) moved++;
+      }
+      phaseReport.push(moved + '/' + aliveN);
+    };
+    var gHits = [0, 0, 0, 0, 0, 0];
+    var oGA = game.godAutoMove;
+    game.godAutoMove = function (n) { gHits[n - 1]++; return oGA.call(this, n); };
+
+    // Сколько раз moveCount каждого мира пересёк кратное 8. Считаем опросом
+    // moveCount перед и после каждого шага: пересчёты бывают и от botTick, и
+    // от фазы 36→Карма, и от кликов игрока — обёртка на botPhantomMove их
+    // пропускала, и счёт расходился на одну доску.
+    var crosses = [0, 0, 0, 0, 0, 0];
+    var lastK = game.phantomGames.map(function (pg) { return pg.moveCount; });
+    function tallyCrossings() {
+      for (var i = 0; i < game.phantomGames.length; i++) {
+        var pg = game.phantomGames[i];
+        if (!pg) continue;
+        var before = lastK[i], after = pg.moveCount;
+        if (after > before) {
+          for (var m = Math.floor(before / 8) * 8 + 8; m <= Math.floor(after / 8) * 8; m += 8) crosses[i]++;
+        }
+        lastK[i] = after;
+      }
+    }
+
+    for (var t2 = 0; t2 < 400; t2++) { game.botTick(); tallyCrossings(); }
+    tallyCrossings();
+
+    var full = phaseReport.filter(function (s) {
+      var p = s.split('/'); return p[0] === p[1];
+    }).length;
+    check('36→Карма: в КАЖДОЙ фазе сходили все живые Миры',
+          phaseReport.length > 0 && full === phaseReport.length,
+          phaseReport.slice(0, 10).join(' '));
+    check('36→Карма: фаз было столько, сколько полных тридцаток у Смертных',
+          phaseReport.length >= Math.floor(game.mortalGame.moveCount / 36) - 1,
+          'фаз=' + phaseReport.length + ' ходов=' + game.mortalGame.moveCount);
+
+    // ===== 3. 8 Кармы → 1 ход СВЯЗАННОЙ доски Богов =====
+    // Считаем именно ВЫЗОВЫ цепочки (gHits), а не ходы gg.moveCount: если
+    // ролл дал лагерь ИГРОКА, а игрок играет на Уровне Богов — ход ждёт его
+    // клика, и moveCount не растёт. Это by design, не потеря хода.
+    var matchOK = gHits.every(function (v, i) { return v === crosses[i]; });
+    check('8→Боги: на каждый пересчёт кратного 8 цепочка дёрнула доску ровно раз',
+          matchOK, 'crosses=' + crosses.join(',') + ' calls=' + gHits.join(','));
+    check('8→Боги: цепочка сработала хотя бы раз там, где Карма дошла до 8',
+          crosses.every(function (c, i) { return c > 0 ? gHits[i] > 0 : true; }),
+          'crosses=' + crosses.join(',') + ' calls=' + gHits.join(','));
+
+    // Мир N двигает именно «Игру N»: доска 1 обязана быть связана с миром 1
+    game.startBotGame('w', 'god');
+    if (game._botTimer) { clearInterval(game._botTimer); game._botTimer = null; }
+    var probeHits = [0, 0, 0, 0, 0, 0];
+    var oGA2 = game.godAutoMove;
+    game.godAutoMove = function (n) { probeHits[n - 1]++; return oGA2.call(this, n); };
+    for (var n = 1; n <= 6; n++) {
+      game.rollBetween = function () { return { chosen: 'b', text: 'тест' }; };
+      game.godAutoMove(n);
+    }
+    check('8→Боги: вызов godAutoMove(N) бьёт по «Игре N» (индекс N-1)',
+          game.godGames.every(function (gg, i) { return !!gg; }) &&
+          probeHits.join(',') === '1,1,1,1,1,1',
+          probeHits.join(','));
+
+  } catch (e) {
+    fail++; out.push('  FAIL исключение: ' + e.message);
+  }
+  out.unshift('PHASE BARRIER TEST: ' + pass + ' PASS, ' + fail + ' FAIL');
+  var pre = document.createElement('pre');
+  pre.id = 'test-result';
+  pre.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#111;color:#eee;padding:10px;font:13px monospace;white-space:pre-wrap;overflow:auto;';
+  pre.textContent = out.join(String.fromCharCode(10));
+  document.body.appendChild(pre);
+  document.title = (fail === 0 ? 'OK ' : 'FAIL ') + pass + '/' + (pass + fail);
+});
+</script>
+</body>
+</html>

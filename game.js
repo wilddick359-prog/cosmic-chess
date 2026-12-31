@@ -1634,6 +1634,10 @@ class CosmicChess {
     this.botFocusLevel = null;
     this._botTimer = null;
     this._botFocus = null;   // уровень, с которого запустили игру с ботами
+    // Барьер фазы 36→Карма: фаза открыта, пока не сошли все живые Миры.
+    // Пока фаза открыта, Смертные и Боги не ходят (ни боты, ни игрок).
+    this.phaseActive = false;
+    this._phasePending = false;
     this.net = new NetClient(this);
 
     createStars();
@@ -1989,6 +1993,8 @@ class CosmicChess {
     document.getElementById('game-container').classList.remove('hidden');
     this.logs = [];
     this.passResetAll();
+    this.phaseActive = false;
+    this._phasePending = false;
     this.setupGodGames();
     this.setupPhantomGames();
     this.setupMortalGames();
@@ -2062,6 +2068,12 @@ class CosmicChess {
   // 36/8/1 встанет и Уровни Смертных и Богов перестанут меняться.
   botTick() {
     if (!this.botMode || !this.botCamp) return;
+    // Барьер фазы Кармы: пока открыта фаза 36→Карма и есть что доиграть —
+    // Смертные и Боги стоят, Миры доходят. Ход Кармы делает только фаза.
+    if (this.phaseActive || this._phasePending) {
+      this._drainPhase();
+      if (this.phaseActive) { this.renderAll(); return; }
+    }
     let moved = false;
     const mg = this.mortalGame;
     if (mg && mg.status === 'playing' && this.botDriverSides('mortal').indexOf(mg.engine.turn) >= 0) moved = this.botMortalMove(mg) || moved;
@@ -2128,7 +2140,8 @@ class CosmicChess {
     if (res && res.captured && res.captured.type === 'K' && res.captured.godId) {
       this.onViceroyCaptured(res.captured.owner);
     }
-    if (mg.status === 'playing' && mg.moveCount > 0 && mg.moveCount % 36 === 0) this.triggerPhantomPhase();
+    if (mg.status === 'playing' && mg.moveCount > 0 && mg.moveCount % 36 === 0) this._phasePending = true;
+    this._drainPhase();
     return true;
   }
 
@@ -2595,6 +2608,8 @@ class CosmicChess {
             this.godAutoMove(pg.gameNum);
           }
         }
+        // Ход игрока на Карме может закрыть открытую фазу 36→Карма
+        this._afterPhantomPlayerMove();
         this.renderPhantom();
         this.renderGodGames();
         this.renderMortal();
@@ -2956,60 +2971,107 @@ class CosmicChess {
     return sides;
   }
 
-  // 36 ходов Смертных → по одному автоматическому ходу в каждом из
-  // 6 Фантомных Миров. Сторону решает ролл, ход выбирает ИИ.
-  // Цепочка работает ВСЕГДА, в том числе в игре с ботами: если игрок
-  // выбрал другой уровень, Смертных водят боты и ходы копятся — фаза
-  // Кармы обязана сработать, иначе Боги останутся без ходов.
+  // 36 ходов Смертных → по одному ходу в КАЖДОМ из 6 Фантомных Миров.
+  // Фаза ЗАКРЫТА (blocking): пока все живые Миры не сходят, Смертные не
+  // ходят дальше. Ходы Кармы копятся в _phasePending, поэтому пропущенный
+  // или отложенный триггер никуда не теряется.
+  //
+  // Правила фазы:
+  //  • завершённый мир ПРОПУСКАЕТСЯ — иначе фаза не закроется никогда;
+  //  • если ролл дал ход лагерю игрока, который сам играет на Карме, доска
+  //    ждёт его клика (фаза держится до его хода);
+  //  • на чужом уровне ход за лагерь игрока делает ИИ, чтобы фаза закрылась.
   triggerPhantomPhase() {
     this.addLog('🌀 36 ходов Смертных — Фантомные Миры делают ход!', 'log-rank');
-    for (const pg of this.phantomGames) {
-      if (pg.status !== 'playing') continue;
-      this.phantomAutoMove(pg);
-    }
+    this.phaseActive = true;
+    this._phantomAutoMove('phase');
     this.renderAll();
   }
 
-  phantomAutoMove(pg) {
-    const e = pg.engine;
-    if (!this.breakDeadlock(pg, 'phantom', 'Фантомный мир ' + pg.gameNum)) return;
-    const sides = this.phantomMovableSides(pg);
-    if (!sides.length) {
-      this.addLog('[Фантомный мир ' + pg.gameNum + '] ходов нет ни у кого — пропуск.', 'log-match');
-      return;
-    }
-    const roll = this.rollBetween(sides);
-    const chosen = roll.chosen;
-    // Игра с ботами: если ролл дал ход лагерю ИГРОКА (botCamp) И игрок
-    // играет на этом уровне — ходит сам игрок. На чужом уровне ход за
-    // лагерь игрока делает ИИ, иначе доска встанет (клик по ней закрыт).
-    if (this.botMode && this.botPlayerLevel('phantom') && chosen === this.botCamp) {
-      e.turn = chosen;
+  // Один автоматический ход Кармы: 'phase' — из фазы 36→Карма,
+  // 'tick' — из свободного прогона botTick. Возвращает true, если ход
+  // реально сделан (тогда фаза может закрыться).
+  phantomAutoMove(pg, from) {
+    return this._phantomAutoMove(from || 'tick', pg);
+  }
+
+  _phantomAutoMove(from, only) {
+    const list = only ? [only] : this.phantomGames;
+    let did = false;
+    for (const pg of list) {
+      if (!pg || pg.status !== 'playing') continue;   // завершённые миры пропускаем
+      const e = pg.engine;
+      if (!this.breakDeadlock(pg, 'phantom', 'Фантомный мир ' + pg.gameNum)) continue;
+      const sides = this.phantomMovableSides(pg);
+      if (!sides.length) continue;                    // ходов нет — пропускаем
+      const roll = this.rollBetween(sides);
+      const chosen = roll.chosen;
+      // Игра с ботами: ролл дал ход лагерю ИГРОКА и игрок сам играет на Карме —
+      // ждём его клика (фаза держится). На чужом уровне ходит ИИ.
+      if (this.botMode && this.botPlayerLevel('phantom') && chosen === this.botCamp) {
+        e.turn = chosen;
+        this.addLog('[Фантомный мир ' + pg.gameNum + '] ' + roll.text +
+          ' — ваш ход: сходите фигурой на этой доске.', 'log-match');
+        continue;
+      }
+      e.turn = chosen; // makeMove принимает ход только от текущей стороны очереди
+      const ai = new ChessAI(e);
+      const mv = ai.getBestMove(chosen);
+      if (!mv) continue;
+      const res = pg.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
+      if (!res) continue;
+      did = true;
       this.addLog('[Фантомный мир ' + pg.gameNum + '] ' + roll.text +
-        ' — ваш ход: сходите фигурой на этой доске.', 'log-match');
-      return;
+        ' · ход: ' + this.sqName(mv.fromRow, mv.fromCol) + '→' + this.sqName(mv.toRow, mv.toCol), 'log-match');
+      if (res.captured) {
+        this.addLog('[Фантомный мир ' + pg.gameNum + '] срублено: ' + PIECES[res.captured.type].name + '!', 'log-capture');
+      }
+      if (res.karmaDestroyed) this.onKarmaDestroyed(res.karmaDestroyed, pg.gameNum);
+      if (pg.status === 'finished') {
+        this.addLog('[Фантомный мир ' + pg.gameNum + '] партия завершена! Победа: ' +
+          (pg.winner === 'w' ? 'белые' : 'чёрные'), 'log-rank');
+      }
+      // Каждые 8 ходов Фантомного мира → 1 ход на Уровне Богов.
+      if (pg.status === 'playing' && pg.moveCount % 8 === 0) {
+        this.godAutoMove(pg.gameNum);
+      }
     }
-    e.turn = chosen; // makeMove принимает ход только от текущей стороны очереди
-    const ai = new ChessAI(e);
-    const mv = ai.getBestMove(chosen);
-    if (!mv) return;
-    const res = pg.makeMove(mv.fromRow, mv.fromCol, mv.toRow, mv.toCol);
-    if (!res) return;
-    this.addLog('[Фантомный мир ' + pg.gameNum + '] ' + roll.text +
-      ' · ход: ' + this.sqName(mv.fromRow, mv.fromCol) + '→' + this.sqName(mv.toRow, mv.toCol), 'log-match');
-    if (res.captured) {
-      this.addLog('[Фантомный мир ' + pg.gameNum + '] срублено: ' + PIECES[res.captured.type].name + '!', 'log-capture');
+    if (from === 'phase' && did) this._closePhase();
+    return did;
+  }
+
+  // Игрок сходил сам на доске Кармы — проверить, не закрылась ли фаза.
+  _afterPhantomPlayerMove() {
+    if (this.phaseActive) this._closePhase();
+  }
+
+  // Закрыть фазу Кармы. Если игрок сам играет на Карме и на какой-то живой
+  // доске его очередь — фаза ждёт его клика. Завершив фазу, сразу добираем
+  // отложенный триггер (если пока ждали, Смертные успели сделать ещё 36).
+  _closePhase() {
+    if (this.botMode && this.botPlayerLevel('phantom')) {
+      const waiting = this.phantomGames.some(
+        (pg) => pg && pg.status === 'playing' && pg.engine.turn === this.botCamp);
+      if (waiting) return;
     }
-    if (res.karmaDestroyed) this.onKarmaDestroyed(res.karmaDestroyed, pg.gameNum);
-    if (pg.status === 'finished') {
-      this.addLog('[Фантомный мир ' + pg.gameNum + '] партия завершена! Победа: ' +
-        (pg.winner === 'w' ? 'белые' : 'чёрные'), 'log-rank');
-    }
-    // Каждые 8 ходов Фантомного мира → 1 ход на Уровне Богов.
-    // Цепочка не прерывается: даже если игрок играет на другом уровне,
-    // ход Богов должен состояться (им его сделает ИИ).
-    if (pg.status === 'playing' && pg.moveCount % 8 === 0) {
-      this.godAutoMove(pg.gameNum);
+    this.phaseActive = false;
+    if (this._phasePending) this._drainPhase();
+  }
+
+  // Довести открытые фазы Кармы до конца. Вызывается перед каждым ходом
+  // Смертных (и ботами, и игроком): пока фаза открыта, Смертные НЕ ходят —
+  // «блочкируется всё, пока по разу не сойдут все живые Миры».
+  //
+  // Один проход = ОДИН ход на каждой живой доске Кармы. Если фаза осталась
+  // открытой (какой-то мир ждёт клика игрока), ждём его и НЕ крутим цикл
+  // дальше: иначе один тик сжигал бы по несколько ходов на доске.
+  _drainPhase() {
+    let guard = 0;
+    while ((this.phaseActive || this._phasePending) && guard++ < 12) {
+      if (this.phaseActive && !this._phasePending) break; // ждём клика игрока
+      this._phasePending = false;
+      this.triggerPhantomPhase();
+      if (this.phaseActive) break; // фаза ждёт клика игрока на Карме
     }
   }
 
@@ -3243,6 +3305,15 @@ class CosmicChess {
       this.mortalSelected = null; this.mortalLegalMoves = [];
       this.renderMortal(); return;
     }
+    // БАРЬЕР ФАЗЫ КАРМЫ: пока Фаза 36→Карма не закрыта (не сошли все живые
+    // Миры), Смертные не ходят — ни ботом, ни игроком. Иначе Смертные успевали
+    // сделать следующий ход раньше, чем Карма отработала фазу.
+    if (this.phaseActive || this._phasePending) {
+      this._drainPhase();
+      this.mortalSelected = null; this.mortalLegalMoves = [];
+      this.renderAll();
+      return;
+    }
     const piece = e.getPiece(row, col);
 
     // Есть выбранная фигура — пробуем сделать ход
@@ -3274,10 +3345,13 @@ class CosmicChess {
         // После каждого хода Смертных проверяем тупик: если у стороны в очереди
         // нет ни одного хода, взаимно снимаем блокеры (иначе доска встаёт).
         this.breakDeadlock(mg, 'mortal', 'Смертные');
-        // Каждый 36 ходов Смертных — Фантомные Миры делают по ходу
+        // Каждый 36 ходов Смертных — Фантомные Миры делают по ходу.
+        // Если фаза ещё открыта (игрок на Карме не сходил) — копим,
+        // не теряя триггер: следующий ход Смертных её доигрует.
         if (mg.status === 'playing' && mg.moveCount > 0 && mg.moveCount % 36 === 0) {
-          this.triggerPhantomPhase();
+          this._phasePending = true;
         }
+        this._drainPhase();
         return;
       }
     }
@@ -4826,6 +4900,8 @@ class CosmicChess {
     document.getElementById('game-container').classList.remove('hidden');
     this.logs = [];
     this.stopBotMode();
+    this.phaseActive = false;
+    this._phasePending = false;
     this.passResetAll();
     this.setupGodGames();
     this.setupPhantomGames();

@@ -26,6 +26,7 @@ PAGES = [
     '_test_karma_links.html',
     '_test_netstart_live.html',
     '_test_nick_live.html',
+    '_test_phase_barrier.html',
     '_test_solo_live.html',
     '_test_turns_live.html',
     '_test_viceroy_live.html',
