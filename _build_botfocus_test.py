@@ -67,7 +67,13 @@ window.addEventListener('DOMContentLoaded', function () {
     for (i = 0; i < game.phantomGames.length; i++) if (game.phantomGames[i] && game.phantomGames[i].moveCount > phBefore[i]) phMoved++;
     for (i = 0; i < game.godGames.length; i++) if (game.godGames[i] && game.godGames[i].moveCount > godBefore[i]) godMoved++;
     check('карма: botTick ходит ровно 1 доску Кармы', phMoved === 1, String(phMoved));
-    check('карма: botTick ходит Богами (цепочка жива)', godMoved === 1, String(godMoved));
+    // В фокусе Кармы УРОВЕНЬ БОГОВ в botTick НЕ ходит свободно: доску Богов
+    // двигает только цепочка 8→1 из её собственного Фантомного мира. Свободный
+    // прогон ломал распределение — «Игра 1» получала ~200 ходов, «Игра 5» ни
+    // одного, и Боги сходили на одну доску. Проверка живости цепочки — ниже,
+    // отдельным блоком (карма: цепочка 8→1 двигает ВСЕ 6 досок Богов).
+    check('карма: botTick НЕ ходит Богами свободно (доски ведут только цепочка 8→1)',
+          godMoved === 0, String(godMoved));
     check('карма: botTick ходит Смертными (цепочка жива)', game.mortalGame.moveCount > mBefore, String(game.mortalGame.moveCount));
 
     // ===== 5. botTick в фокусе Богов: ходят ВСЕ 3 уровня (по 1 ходу) =====
@@ -261,7 +267,9 @@ window.addEventListener('DOMContentLoaded', function () {
     for (i2 = 0; i2 < game.phantomGames.length; i2++) if (game.phantomGames[i2].moveCount !== pBefore[i2]) pSame = false;
     for (i3 = 0; i3 < game.godGames.length; i3++) if (game.godGames[i3].moveCount !== gBefore[i3]) gSame = false;
     check('смертные: botTick ходит Кармой (цепочка жива)', !pSame);
-    check('смертные: botTick ходит Богами (цепочка жива)', !gSame);
+    // Боги в botTick не ходят свободно ни в одном фокусе, кроме «боги»:
+    // их двигает цепочка 8→1 из собственного Фантомного мира.
+    check('смертные: botTick НЕ ходит Богами свободно (доски ведут цепочка 8→1)', gSame);
 
     // ===== 19. Клик по Карме/Богам заблокирован в фокусе Смертных =====
     game.startBotGame('w', 'mortal-only'); stopTimer();
@@ -352,6 +360,41 @@ window.addEventListener('DOMContentLoaded', function () {
           game.phantomGames.some(function (pg, ix) { return pg.moveCount > phOrd[ix]; }));
     check('порядок: Боги не отстают (их двигает цепочка Кармы)',
           game.godGames.some(function (gg, ix) { return gg.moveCount >= gOrd[ix]; }));
+
+    // ===== РЕГРЕССИЯ: в фокусе Кармы ВСЕ 6 досок Богов двигаются =====
+    // Раньше botTick ходил свободно по уровням Богов с `break` на первой
+    // подошедшей доске. Доска «Игра 1» выигрывала гонку почти всегда: она
+    // получала ~200 ходов, а «Игра 5» — ни одного. Игрок видел «сходила за
+    // Богов только моя доска». Теперь доску Богов двигает ТОЛЬКО цепочка
+    // 8→1 из её собственного Фантомного мира — по одному ходу на каждый мир.
+    game.startBotGame('w', 'phantom'); stopTimer();
+    var chainHits = [0, 0, 0, 0, 0, 0];
+    var oChain = game.godAutoMove;
+    game.godAutoMove = function (n) { chainHits[n - 1]++; return oChain.call(this, n); };
+    // Детерминированно: 8 ходов каждого мира Кармы → по 1 ходу на его доску
+    // Богов. Через botTick это проверялось нельзя: один тик двигает только
+    // ОДИН мир, и число тиков, за которое мир №6 дойдёт до 8 ходов, зависит
+    // от роллов и захватов — проверка получалась «плавающей» (то 6/6, то 1,0,1,1,0,0).
+    game.rollBetween = function () { return { chosen: 'b', text: 'тест' }; };
+    for (var rnd = 0; rnd < 8; rnd++) {
+      for (var wi = 0; wi < game.phantomGames.length; wi++) {
+        var wpg = game.phantomGames[wi];
+        if (!wpg || wpg.status !== 'playing') continue;
+        wpg.engine.turn = 'b';
+        game.botPhantomMove(wpg);
+      }
+    }
+    game.godAutoMove = oChain;
+    var chainBoards = chainHits.filter(function (v) { return v > 0; }).length;
+    check('регрессия кармы: цепочка 8→1 двигает ВСЕ 6 досок Богов',
+          chainBoards === 6, chainHits.join(','));
+    check('регрессия кармы: у каждой доски Богов ровно 1 ход за 8 ходов её мира',
+          game.godGames.every(function (gg) { return gg.moveCount === 1; }),
+          game.godGames.map(function (gg) { return gg.moveCount; }).join(','));
+    var maxGod = Math.max.apply(null, game.godGames.map(function (gg) { return gg.moveCount; }));
+    var minGod = Math.min.apply(null, game.godGames.map(function (gg) { return gg.moveCount; }));
+    check('регрессия кармы: ходы Богов распределены ровно, а не на одну доску',
+          maxGod <= minGod + 8, 'max=' + maxGod + ' min=' + minGod);
 
   } catch (e) {
     fail++; out.push('  FAIL исключение: ' + e.message);
