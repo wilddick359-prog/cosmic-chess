@@ -24,6 +24,7 @@ PAGES = [
     '_test_karma_live.html',
     '_test_karma_highlight.html',
     '_test_karma_links.html',
+    '_test_mortal_timer.html',
     '_test_netstart_live.html',
     '_test_nick_live.html',
     '_test_phase_barrier.html',

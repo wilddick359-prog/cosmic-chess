@@ -1643,6 +1643,9 @@ class CosmicChess {
     this._phasePlayerGame = null;
     this._phasePlayerDeadline = 0;
     this.PHASE_GRACE_MS = 5000;
+    // Таймер хода игрока на Уровне Смертных: не сходил за PHASE_GRACE_MS —
+    // за него ходит ИИ (симметрично правилу Кармы).
+    this._mortalPlayerDeadline = 0;
     this.net = new NetClient(this);
 
     createStars();
@@ -2002,6 +2005,7 @@ class CosmicChess {
     this._phasePending = false;
     this._phasePlayerGame = null;
     this._phasePlayerDeadline = 0;
+    this._mortalPlayerDeadline = 0;
     this.setupGodGames();
     this.setupPhantomGames();
     this.setupMortalGames();
@@ -2102,6 +2106,36 @@ class CosmicChess {
     }
     let moved = false;
     const mg = this.mortalGame;
+
+    // ТАЙМЕР ХОДА ИГРОКА НА УРОВНЕ СМЕРТНЫХ: не сходил за PHASE_GRACE_MS (5 с)
+    // — за него ходит ИИ. Симметрично правилу Кармы, чтобы доска не висела,
+    // пока игрок думает («а чё зависла то игра на Смертных?..»).
+    //
+    // Таймер идёт ТОЛЬКО когда ход реально наш:
+    //  • игрок играет на уровне Смертных (botPlayerLevel('mortal'));
+    //  • очередь лагеря игрока;
+    //  • боты этот лагерь НЕ водят (иначе ход уже делает ИИ — двойного хода
+    //    не должно быть, ровно как с багом Кармы).
+    //
+    // Стоит ПОСЛЕ барьера фазы Кармы: пока фаза открыта, клик игрока по
+    // Смертным заблокирован, и отсчёт его бы обманул — ИИ сходил бы за игрока,
+    // которому физически нечего ходит.
+    if (this.botPlayerLevel('mortal') && mg && mg.status === 'playing' &&
+        mg.engine.turn === this.botCamp &&
+        this.botDriverSides('mortal').indexOf(mg.engine.turn) < 0) {
+      if (!this._mortalPlayerDeadline) {
+        this._mortalPlayerDeadline = Date.now() + this.PHASE_GRACE_MS;
+      } else if (Date.now() >= this._mortalPlayerDeadline) {
+        this.addLog('⏱ 5 с прошло — ИИ ходит за вас на уровне Смертных.', 'log-rank');
+        this._mortalPlayerDeadline = 0;
+        moved = this.botMortalMove(mg) || moved;
+        this.renderAll();
+        return;
+      }
+    } else if (this._mortalPlayerDeadline) {
+      this._mortalPlayerDeadline = 0; // ход уже не наш — отсчёт сбрасываем
+    }
+
     if (mg && mg.status === 'playing' && this.botDriverSides('mortal').indexOf(mg.engine.turn) >= 0) moved = this.botMortalMove(mg) || moved;
     // УРОВЕНЬ КАРМЫ ВЕДЁТСЯ ТОЛЬКО ФАЗОЙ 36 → 1 — свободного прогона здесь
     // БОЛЬШЕ НЕТ вообще, ни в каком фокусе. Доски Кармы сходят строго по одному
@@ -3310,11 +3344,24 @@ class CosmicChess {
         statusEl.style.color = mineTurn ? '#00ff88' : '';
       } else {
         const turnName = e.turn === 'w' ? 'белые' : 'чёрные';
+        // Ваш ход на Уровне Смертных помечаем явно: без этого доска выглядела
+        // зависшей («а чё зависла то игра на Смертных?..») — боты водят только
+        // лагерь-противник, и очередь игрока просто стоит и ждёт клика.
+        // Показываем и остаток отсчёта, после которого ходит ИИ.
+        const myTurn = !!(this.botMode && this.botPlayerLevel('mortal') &&
+          e.turn === this.botCamp &&
+          this.botDriverSides('mortal').indexOf(e.turn) < 0);
+        let suffix = ' · до Фантомных Миров: ' + (36 - (mg.moveCount % 36));
+        if (myTurn) {
+          const left = this._mortalPlayerDeadline
+            ? Math.max(0, Math.ceil((this._mortalPlayerDeadline - Date.now()) / 1000))
+            : Math.ceil(this.PHASE_GRACE_MS / 1000);
+          suffix += ' · ВАШ ХОД (' + left + ' с, иначе ИИ)';
+        }
         statusEl.textContent = 'Доска 72x72 · королей-наместников: ' + kings +
           ' · фигур: ' + (w + b) + ' · Чёрные ' + b + ' — Белые ' + w +
-          ' · ход ' + mg.moveCount + ' · ходят ' + turnName +
-          ' · до Фантомных Миров: ' + (36 - (mg.moveCount % 36));
-        statusEl.style.color = '';
+          ' · ход ' + mg.moveCount + ' · ходят ' + turnName + suffix;
+        statusEl.style.color = myTurn ? '#00ff88' : '';
       }
     }
   }
@@ -3396,6 +3443,9 @@ class CosmicChess {
         const res = mg.makeMove(this.mortalSelected.row, this.mortalSelected.col, row, col);
         this.mortalSelected = null;
         this.mortalLegalMoves = [];
+        // Игрок сходил сам — отсчёт его хода больше не нужен. Без этого сброса
+        // таймер сработал бы на СЛЕДУЮЩЕМ ходу игрока, съев его ход.
+        this._mortalPlayerDeadline = 0;
         if (res) {
           if (res.captured) {
             this.addLog('[Смертные] срублено: ' + PIECES[res.captured.type].name + '!', 'log-capture');
@@ -4977,6 +5027,7 @@ class CosmicChess {
     this._phasePending = false;
     this._phasePlayerGame = null;
     this._phasePlayerDeadline = 0;
+    this._mortalPlayerDeadline = 0;
     this.passResetAll();
     this.setupGodGames();
     this.setupPhantomGames();
