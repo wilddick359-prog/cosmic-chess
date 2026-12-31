@@ -108,12 +108,20 @@ window.addEventListener('DOMContentLoaded', function () {
     game.botMortalMove = om; game.botPhantomMove = op; game.botGodMove = og;
 
     // ===== 6. Полная игра ботами: все три уровня реально двигаются =====
+    // Нужно много ходов Смертных: один ход Богов требует 8 ходов своего Мира
+    // Кармы, а один Мир ходит раз в 36 ходов Смертных → 8 × 36 = 288.
+    //
+    // ВАЖНО: игрок за Белых, и фаза Кармы ждёт именно ЕГО ход на досках Мира
+    // (ролл может дать его лагерь). Если отвечать только за доску Смертных —
+    // фаза навсегда остаётся открытой (phaseActive=true), Смертные стоят на
+    // 36-м ходу и до Богов дело не доходит: 1200 тиков давали всего ~37 ходов.
+    // Поэтому каждый тик отвечаем и за Карму тоже.
     game.startBotGame('w', 'all');
     if (game.botTimer) { clearInterval(game.botTimer); game.botTimer = null; }
     var m0 = game.mortalGame.moveCount;
     var p0 = game.phantomGames.map(function (p) { return p.moveCount; });
     var g0b = game.godGames.map(function (g) { return g.moveCount; });
-    for (var t = 0; t < 500; t++) {
+    for (var t = 0; t < 1200; t++) {
       // Игрок за Белых: боты его лагерь не ведут и ждут клика. Чтобы проверить
       // цепочку целиком, водим и лагерь игрока так же, как это делает живой игрок.
       var mm = game.mortalGame;
@@ -125,12 +133,24 @@ window.addEventListener('DOMContentLoaded', function () {
           if (mm.status === 'playing' && mm.moveCount > 0 && mm.moveCount % 36 === 0) game.triggerPhantomPhase();
         }
       }
+      // Отвечаем за Карму: иначе фаза 36→Карма висит открытой и всё встаёт
+      for (var wi = 0; wi < game.phantomGames.length; wi++) {
+        var wpg = game.phantomGames[wi];
+        if (!wpg || wpg.status !== 'playing') continue;
+        if (wpg.engine.turn !== game.botCamp) continue;
+        var wmv = new ChessAI(wpg.engine).getBestMove(wpg.engine.turn);
+        if (!wmv) continue;
+        var wres = wpg.makeMove(wmv.fromRow, wmv.fromCol, wmv.toRow, wmv.toCol);
+        if (!wres) continue;
+        if (wres.karmaDestroyed) game.onKarmaDestroyed(wres.karmaDestroyed, wpg.gameNum);
+        if (wpg.status === 'playing' && wpg.moveCount % 8 === 0) game.godAutoMove(wpg.gameNum);
+      }
       game.botTick();
     }
     var mD = game.mortalGame.moveCount - m0;
     var pD = game.phantomGames.filter(function (p, i) { return p.moveCount > p0[i]; }).length;
     var gD = game.godGames.filter(function (g, i) { return g.moveCount > g0b[i]; }).length;
-    out.push('  INFO за 500 тиков: смертные +' + mD + ', миров Кармы сдвинулось ' + pD +
+    out.push('  INFO за 1200 тиков: смертные +' + mD + ', миров Кармы сдвинулось ' + pD +
              '/6, игров Богов сдвинулось ' + gD + '/6');
     check('полная игра: уровень Смертных двигается', mD > 0, '+' + mD);
     check('полная игра: уровень Кармы двигается', pD > 0, pD + '/6');

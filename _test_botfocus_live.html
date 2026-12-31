@@ -282,7 +282,13 @@ window.addEventListener('DOMContentLoaded', function () {
     for (i = 0; i < game.phantomGames.length; i++) if (game.phantomGames[i] && game.phantomGames[i].moveCount > phBefore[i]) phMoved++;
     for (i = 0; i < game.godGames.length; i++) if (game.godGames[i] && game.godGames[i].moveCount > godBefore[i]) godMoved++;
     check('боги: botTick ходит ровно 1 доску Богов', godMoved === 1, String(godMoved));
-    check('боги: botTick ходит Кармой (цепочка жива)', phMoved === 1, String(phMoved));
+    // Карма в botTick не ходит свободно: её двигает ТОЛЬКО фаза 36→Карма
+    // (по одному ходу на каждой доске). Свободный прогон гонял первую
+    // попавшуюся доску каждый тик — «мир 1» набирал 308 ходов против 8 у
+    // остальных, и шаг «хоп Кармы» терялся. Проверка живости — в
+    // _test_phase_barrier.html.
+    check('боги: botTick НЕ ходит Кармой свободно (Карму ведёт фаза 36)',
+          phMoved === 0, String(phMoved));
     check('боги: botTick ходит Смертными (цепочка жива)', game.mortalGame.moveCount > mBefore, String(game.mortalGame.moveCount));
 
     // ===== 6. Клики в фокусе Кармы: Смертные и Боги заблокированы =====
@@ -458,7 +464,7 @@ window.addEventListener('DOMContentLoaded', function () {
     var pSame = true, gSame = true;
     for (i2 = 0; i2 < game.phantomGames.length; i2++) if (game.phantomGames[i2].moveCount !== pBefore[i2]) pSame = false;
     for (i3 = 0; i3 < game.godGames.length; i3++) if (game.godGames[i3].moveCount !== gBefore[i3]) gSame = false;
-    check('смертные: botTick ходит Кармой (цепочка жива)', !pSame);
+    check('смертные: botTick НЕ ходит Кармой свободно (Карму ведёт фаза 36)', pSame);
     // Боги в botTick не ходят свободно ни в одном фокусе, кроме «боги»:
     // их двигает цепочка 8→1 из собственного Фантомного мира.
     check('смертные: botTick НЕ ходит Богами свободно (доски ведут цепочка 8→1)', gSame);
@@ -550,8 +556,9 @@ window.addEventListener('DOMContentLoaded', function () {
     stopTimer();
     check('порядок: за 4 тика Смертные сделали 4 хода',
           game.mortalGame.moveCount === mOrd + 4, String(game.mortalGame.moveCount - mOrd));
-    check('порядок: Карма не отстаёт (хотя бы 1 ход суммарно)',
-          game.phantomGames.some(function (pg, ix) { return pg.moveCount > phOrd[ix]; }));
+    check('порядок: Карма стоит в свободном прогоне (её двигает фаза 36)',
+          game.phantomGames.every(function (pg, ix) { return pg.moveCount === phOrd[ix]; }),
+          game.phantomGames.map(function (pg, ix) { return pg.moveCount - phOrd[ix]; }).join(','));
     check('порядок: Боги не отстают (их двигает цепочка Кармы)',
           game.godGames.some(function (gg, ix) { return gg.moveCount >= gOrd[ix]; }));
 

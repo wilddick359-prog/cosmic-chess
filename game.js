@@ -2077,8 +2077,17 @@ class CosmicChess {
     let moved = false;
     const mg = this.mortalGame;
     if (mg && mg.status === 'playing' && this.botDriverSides('mortal').indexOf(mg.engine.turn) >= 0) moved = this.botMortalMove(mg) || moved;
-    for (const pg of this.phantomGames) {
-      if (pg && pg.status === 'playing' && this.botDriverSides('phantom').indexOf(pg.engine.turn) >= 0) { moved = this.botPhantomMove(pg) || moved; break; }
+    // УРОВЕНЬ КАРМЫ ВЕДЁТСЯ ТОЛЬКО ФАЗОЙ 36 → 1, а не свободным прогоном.
+    // Свободный прогон с `break` двигал ПЕРВУЮ попавшуюся доску каждый тик:
+    // «мир 1» набирал 308 ходов, остальные по 8 — цепочка «36 ходов Смертных →
+    // по одному ходу в каждом Мире» не соблюдалась, и шаг «хоп Кармы» терялся
+    // среди ходов Смертных. Теперь доску Кармы двигает только фаза; свободный
+    // прогон остаётся, когда игрок сам играет на Карме (боты водят его
+    // противника, пока он думает).
+    if (this.botPlayerLevel('phantom')) {
+      for (const pg of this.phantomGames) {
+        if (pg && pg.status === 'playing' && this.botDriverSides('phantom').indexOf(pg.engine.turn) >= 0) { moved = this.botPhantomMove(pg) || moved; break; }
+      }
     }
     // УРОВЕНЬ БОГОВ ВЕДЁТСЯ ТОЛЬКО ЦЕПОЧКОЙ 8 → 1, а не свободным прогоном.
     // Свободный прогон давал КАЖДОЙ доске Богов по одному ходу за тик, и
